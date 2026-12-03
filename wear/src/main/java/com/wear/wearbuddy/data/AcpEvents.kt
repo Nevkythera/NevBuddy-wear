@@ -32,8 +32,31 @@ internal data class AcpSnapshot(
     val ask: AskQuestion? = null
 )
 
-/** A reducer shared by history replay and the live stream; never exposes mutable buffers. */
+/**
+ * A reducer shared by history replay and the live stream; never exposes mutable buffers.
+ *
+ * 【OOM 防护】messages 是滑动窗口：最多保留 [MAX_RETAINED_TURNS] 轮（按 USER 锚点计）。
+ * 长会话全量回放 + 长工具输出会让无上限累积的列表在每次 snapshot() 整份复制时
+ * （ArrayList.addAll → Arrays.copyOf 分配上百 MB）触发 OOM。这里在写入端就把列表
+ * 限制在窗口内，且窗口与用户的 historyTurns（纯渲染设置）解耦——它是内存安全硬上限。
+ * 裁剪按「整轮」进行，绝不切断正在输出的一轮，并同步重映射 toolIndices。
+ */
 internal class AcpEvents(private val sessionId: String, private val conversationId: String = sessionId) {
+    companion object {
+        /**
+         * 内存里最多保留的对话轮数（一轮 = 一条 USER 锚点）。超出即丢弃最早的整轮。
+         * 取 80 是安全上限：用户渲染窗口（2/5/10/15）与「全部」在绝大多数真实会话（<80 轮）
+         * 下完全不受影响；只有病态长会话（上百轮 + 长工具输出）才触发裁剪，从而杜绝 OOM。
+         */
+        const val MAX_RETAINED_TURNS = 80
+    }
+    /**
+     * 宽松会话过滤：JSONL 历史快照里的帧带的是 ACP sessionId，播种阶段尚未绑定连接、
+     * 无从得知该 id，故对播种 reducer 关闭 sessionId 归属检查（文件本身就是该会话的）。
+     * 仅 [seedFromJsonl] 期间为 true，实时流的 reducer 恒为 false。
+     */
+    @Volatile private var lenientSession = false
+
     private val messages = mutableListOf<ChatMessage>()
     private val files = linkedMapOf<String, Artifact>()
     private var status: TaskStatus? = null
@@ -44,10 +67,96 @@ internal class AcpEvents(private val sessionId: String, private val conversation
     private var boundary = true
     private var expectedUserEcho: String? = null
     private val toolIndices = mutableMapOf<String, Int>()
+    /** 累计收到/归约的消息与轮数（单调递增，不受窗口裁剪影响）——供回放进度显示。 */
+    private var totalMessageCount = 0
+    private var totalTurnCount = 0
 
-    @Synchronized fun snapshot() = AcpSnapshot(
-        messages.toList(), files.values.toList(), status, error, ask
-    )
+    @Synchronized fun snapshot(): AcpSnapshot {
+        // 发布快照前先做窗口裁剪：保证每次 toList() 复制的都是有上限的列表，
+        // 从根源上消除长会话流式输出时 ArrayList.addAll 分配上百 MB 的 OOM。
+        trimToWindow()
+        return AcpSnapshot(messages.toList(), files.values.toList(), status, error, ask)
+    }
+
+    /**
+     * 滑动窗口裁剪：保留最近 [MAX_RETAINED_TURNS] 轮，丢弃更早的整轮。
+     *
+     * 必须在持有 this 锁时调用。裁剪点取某一轮的 USER 锚点索引：从后往前数到第
+     * (MAX_RETAINED_TURNS+1) 个 USER，其索引即为丢弃起点——这样绝不切断任何一轮。
+     * 若窗口内不足 (MAX+1) 轮则不动。丢弃后同步把所有 toolIndices 减去偏移，
+     * 落在被丢弃区间的工具条目直接移除（那些轮的产物仍在 files 里，仅进度条目失效）。
+     *
+     * @return 实际丢弃的消息条数（0 表示未触发）。
+     */
+    private fun trimToWindow(): Int {
+        if (MAX_RETAINED_TURNS <= 0) return 0
+        // 从后往前数 USER 锚点，第 MAX 个就是「要保留的最早一轮」的起点，
+        // 丢弃它之前的整轮。不足 MAX 轮时 userSeen 到不了 MAX，不动。
+        var userSeen = 0
+        var keepFrom = -1
+        for (i in messages.indices.reversed()) {
+            if (messages[i].role == ChatRole.USER) {
+                userSeen++
+                if (userSeen == MAX_RETAINED_TURNS) { keepFrom = i; break }
+            }
+        }
+        if (keepFrom <= 0) return 0
+        repeat(keepFrom) { messages.removeAt(0) }
+        // 重映射工具进度索引。
+        val it = toolIndices.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            val shifted = e.value - keepFrom
+            if (shifted < 0) it.remove() else e.setValue(shifted)
+        }
+        // ask 若引用了被丢弃的轮，其 messageIndex 由 UI 侧在回答时按当前列表重算，
+        // 这里只需保证列表本身是一整轮的边界。
+        return keepFrom
+    }
+
+    /**
+     * 回放已收到的消息条数（对齐 CloudBuddy reducer.messageCount 的「已收到 N 条」语义）。
+     * 单调递增的累计值，不受滑动窗口裁剪影响——否则进度条会在裁剪后倒退/停滞。
+     */
+    @Synchronized fun messageCount(): Int = totalMessageCount
+
+    /** 已收到的对话轮数（一轮 = 一条 USER 提问锚点），用于加载动画的「已同步 X / Y 轮」。 */
+    @Synchronized fun turnCount(): Int = totalTurnCount
+
+    /**
+     * 用 CA2 JSONL 历史快照「播种」reducer：逐帧按回放语义归约，只累积消息与产物，
+     * 不触发任何 status/ask 变更（replaying=true 故 ACP 里的状态事件被过滤）。
+     *
+     * 这是官方「直下历史 + session/resume 绑定活会话」的核心：历史从 JSONL 秒级拿到，
+     * ACP 连接只负责后续实时流，不再走 session/load 从头回放。
+     *
+     * @return 归约出的消息条数。
+     */
+    @Synchronized fun seedFromJsonl(frames: List<JSONObject>): Int {
+        lenientSession = true
+        try {
+            for (frame in frames) accept(frame, replaying = true)
+        } finally {
+            lenientSession = false
+        }
+        return messages.size
+    }
+
+    /** 清空播种的历史：resume 失败回退 session/load 前调用，避免两份历史重复。 */
+    @Synchronized fun reset() {
+        messages.clear()
+        files.clear()
+        status = null
+        error = null
+        ask = null
+        resolvedAsks.clear()
+        answeredRpcIds.clear()
+        toolIndices.clear()
+        boundary = true
+        expectedUserEcho = null
+        totalMessageCount = 0
+        totalTurnCount = 0
+    }
 
     @Synchronized fun beginTurn(text: String) {
         status = TaskStatus.WORKING
@@ -56,8 +165,11 @@ internal class AcpEvents(private val sessionId: String, private val conversation
         resolvedAsks.clear()
         answeredRpcIds.clear()
         messages += ChatMessage(ChatRole.USER, text)
+        totalMessageCount++
+        totalTurnCount++
         expectedUserEcho = text
         boundary = true
+        trimToWindow()
     }
 
     @Synchronized fun finishTurn(result: JSONObject?, failure: JSONObject? = null) {
@@ -95,7 +207,9 @@ internal class AcpEvents(private val sessionId: String, private val conversation
             val index = messageIndex.coerceAtMost(messages.size)
             if (index == messages.size) boundary = true
             messages.add(index, ChatMessage(ChatRole.USER, answer))
+            totalMessageCount++
             toolIndices.replaceAll { _, position -> if (position >= index) position + 1 else position }
+            trimToWindow()
         }
     }
 
@@ -118,7 +232,7 @@ internal class AcpEvents(private val sessionId: String, private val conversation
             params = params.optJSONObject("params") ?: return false
         }
         val target = params.optString("sessionId")
-        if (target.isNotBlank() && target != sessionId && target != conversationId) return false
+        if (!lenientSession && target.isNotBlank() && target != sessionId && target != conversationId) return false
         if (method == "session/endTurn") {
             if (!replaying) finishTurn(JSONObject().put("stopReason", params.optString("stopReason").ifBlank { "end_turn" }))
             return true
@@ -165,7 +279,13 @@ internal class AcpEvents(private val sessionId: String, private val conversation
                 val last = messages.lastOrNull()
                 if (!boundary && last?.role == role) {
                     messages[messages.lastIndex] = last.copy(text = last.text + text)
-                } else messages += ChatMessage(role, text)
+                } else {
+                    messages += ChatMessage(role, text)
+                    totalMessageCount++
+                    if (role == ChatRole.USER) totalTurnCount++
+                    // 新消息追加后才可能越过窗口上限（同轮 text 追加不增加轮数，无需裁剪）。
+                    trimToWindow()
+                }
                 boundary = false
             }
             return true
@@ -215,6 +335,8 @@ internal class AcpEvents(private val sessionId: String, private val conversation
                 else {
                     if (id.isNotBlank()) toolIndices[id] = messages.size
                     messages += message
+                    totalMessageCount++
+                    trimToWindow()
                 }
                 boundary = true
             }

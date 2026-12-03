@@ -23,9 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.ButtonDefaults
@@ -52,7 +52,7 @@ import kotlinx.coroutines.CancellationException
 fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
     val english = s === stringsOf(CloudSettings.LANG_EN)
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -106,8 +106,9 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
         selected = null
     }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
-        TransformingLazyColumn(
+    ScreenScaffold(scrollState = listState, modifier = modifier,
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
+        ShapeAwareScalingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = padding + PaddingValues(
@@ -120,7 +121,6 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
             item {
                 ListHeader(
                     modifier = Modifier.fillMaxWidth(),
-                    transformation = null
                 ) {
                     Text(
                         task?.title ?: s.sessionsTitle,
@@ -220,7 +220,6 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         },
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth(),
-                        transformation = null
                     ) {
                         Icon(
                             Icons.Rounded.Archive,
@@ -239,7 +238,6 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         },
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth(),
-                        transformation = null,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
                             contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -262,7 +260,6 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         },
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth(),
-                        transformation = null
                     ) {
                         Text(s.cancel, maxLines = 1)
                     }

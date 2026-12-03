@@ -15,9 +15,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
@@ -44,7 +44,7 @@ private const val GROWTH_CENTER_URL = "https://www.workbuddy.cn/profile/growth-c
 fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val english = s === stringsOf(CloudSettings.LANG_EN)
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -69,8 +69,9 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     }
 
     val plan = result?.getOrNull()
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
-        TransformingLazyColumn(
+    ScreenScaffold(scrollState = listState, modifier = modifier,
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
+        ShapeAwareScalingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = padding + PaddingValues(

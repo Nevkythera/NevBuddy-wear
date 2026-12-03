@@ -14,8 +14,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
@@ -35,12 +35,13 @@ import com.wear.wearbuddy.vm.AppViewModel
 fun CheckinScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
     val info = state.checkin
 
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
-        TransformingLazyColumn(
+    ScreenScaffold(scrollState = listState, modifier = modifier,
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
+        ShapeAwareScalingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = padding + PaddingValues(
@@ -53,7 +54,6 @@ fun CheckinScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
             item {
                 ListHeader(
                     modifier = Modifier.fillMaxWidth(),
-                    transformation = null
                 ) {
                     Text(s.checkinTitle)
                 }
@@ -63,7 +63,6 @@ fun CheckinScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 SectionCard(
                     title = s.checkinTitle,
                     shape = RoundedCornerShape(16.dp),
-                    transformation = null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     when {
@@ -121,7 +120,6 @@ fun CheckinScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         },
                         enabled = !state.checkinLoading && info?.todayCheckedIn != true,
                         modifier = Modifier.fillMaxWidth(),
-                        transformation = null
                     ) {
                         Icon(
                             Icons.Rounded.EventAvailable,

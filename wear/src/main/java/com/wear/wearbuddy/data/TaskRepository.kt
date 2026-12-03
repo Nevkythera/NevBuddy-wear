@@ -42,6 +42,51 @@ interface TaskRepository {
 
     suspend fun loadHistory(id: String): List<ChatMessage> = emptyList()
 
+    /**
+     * 强制刷新历史：重建连接、重新回放，确保拿到云端最新消息。
+     *
+     * 与 [loadHistory] 的区别：后者在连接还 alive 时直接返回连接里的旧 reducer 快照，
+     * 会话在后台/别处产生的新消息进不到这份快照；重开已缓存会话必须走这里才能自动同步。
+     */
+    suspend fun reloadHistory(id: String): List<ChatMessage> = loadHistory(id)
+
+    /**
+     * 把合并后的消息写回仓库真相源（task.messages + 磁盘缓存）。
+     *
+     * ViewModel 侧 handleTasks 会用 task.messages 覆盖 _ui.history，因此任何历史同步
+     * 在更新 UI 之前都必须先写回这里，否则新一轮 tasks emit 会把同步结果冲掉。
+     */
+    fun commitHistory(id: String, messages: List<ChatMessage>) {}
+
+    /** 打开任务时读本地缓存秒显；无缓存返回空。 */
+    fun cachedMessages(id: String): List<ChatMessage> = emptyList()
+
+    /**
+     * 增量同步（进入会话自动触发）：复用现有 ACP 连接拿快照，按「轮」把本地缺失的
+     * 部分补进来。不重建连接、不打断正在执行的实时流；执行中的会话同样会同步
+     * （含正在输出的那一轮）。回调在主线程给出合并后的消息与新增条数。
+     */
+    suspend fun syncIncrementalHistory(
+        id: String,
+        local: List<ChatMessage>,
+        onSync: (List<ChatMessage>, Int) -> Unit
+    ): Int = 0
+
+    /**
+     * 全量同步（手动「同步对话」触发）：重建连接、完整回放历史，整份替换本地消息
+     * 与磁盘缓存。回调在主线程给出回放后的完整消息。返回是否成功。
+     */
+    suspend fun syncFullHistory(
+        id: String,
+        onSync: (List<ChatMessage>) -> Unit
+    ): Boolean = false
+
+    /**
+     * 刷新单条会话的权威执行状态（status/ask/result）。走会话详情接口、不重建 ACP 连接，
+     * 用于详情页自动 watcher 也能拉到「执行中/待应答」等状态。返回是否成功。
+     */
+    suspend fun refreshConversationState(id: String): Boolean = false
+
     /** 列出沙箱工作区某个目录下的文件与子目录；未登录返回空。 */
     suspend fun listWorkspaceDir(id: String, path: String): List<SandboxEntry> = emptyList()
 

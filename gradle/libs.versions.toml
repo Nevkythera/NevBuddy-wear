@@ -8,9 +8,13 @@ playServicesWearable = "18.0.0"
 lifecycleRuntimeKtx = "2.6.1"
 activityCompose = "1.8.0"
 kotlin = "2.2.10"
-composeBom = "2026.02.01"
-composeMaterial3 = "1.5.6"
-composeFoundation = "1.5.6"
+composeBom = "2026.11.01"
+# 与 Neva 同步的 Wear Compose 版本（material3 / foundation / navigation 统一），
+# 便于两个项目互相搬运组件时 API 一致。旧值 1.5.6。
+composeMaterial3 = "1.8.0-alpha04"
+composeFoundation = "1.8.0-alpha04"
+# 预览工具单独保留 1.5.6：1.8.0-alpha04 的 compose-ui-tooling aar 在镜像上缺失（404），
+# 且它只在设计时用、与运行时版本无需一致。
 composeUiTooling = "1.5.6"
 wearToolingPreview = "1.0.0"
 coreSplashscreen = "1.2.0"
@@ -42,6 +46,7 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 compose-material3 = { group = "androidx.wear.compose", name = "compose-material3", version.ref = "composeMaterial3" }
+compose-navigation = { group = "androidx.wear.compose", name = "compose-navigation", version.ref = "composeMaterial3" }
 androidx-compose-foundation = { group = "androidx.wear.compose", name = "compose-foundation", version.ref = "composeFoundation" }
 compose-ui-tooling = { group = "androidx.wear.compose", name = "compose-ui-tooling", version.ref = "composeUiTooling" }
 androidx-wear-tooling-preview = { group = "androidx.wear", name = "wear-tooling-preview", version.ref = "wearToolingPreview" }

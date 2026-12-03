@@ -24,9 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.Icon
@@ -54,7 +54,7 @@ import kotlinx.coroutines.withContext
 fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
 
     val files = remember(state.tasks) {
         val seen = HashSet<Pair<String, String>>()
@@ -65,8 +65,9 @@ fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
         }
     }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
-        TransformingLazyColumn(
+    ScreenScaffold(scrollState = listState, modifier = modifier,
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
+        ShapeAwareScalingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = padding + PaddingValues(
@@ -79,7 +80,6 @@ fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
             item {
                 ListHeader(
                     modifier = Modifier.fillMaxWidth(),
-                    transformation = null
                 ) {
                     Text(s.artifactsTitle)
                 }
@@ -95,7 +95,7 @@ fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         taskId = taskId,
                         file = file,
                         preview = state.artifactPreviews[com.wear.wearbuddy.vm.artifactPreviewKey(taskId, file.uri)],
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -109,7 +109,7 @@ internal fun ArtifactRow(
     taskId: String,
     file: Artifact,
     preview: ArtifactPreview?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val s = LocalStrings.current
     val haptic = rememberClickHaptic()

@@ -19,9 +19,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
@@ -31,7 +31,6 @@ import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
 import com.wear.wearbuddy.data.Project
@@ -53,11 +52,11 @@ fun ProjectsPage(
 ) {
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
     var deleting by remember { mutableStateOf<Project?>(null) }
 
-    TransformingLazyColumn(
+    ShapeAwareScalingLazyColumn(
         state = listState,
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 40.dp)
@@ -67,7 +66,6 @@ fun ProjectsPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     ,
-                transformation = null
             ) {
                 Text(s.tabProjects)
             }
@@ -82,7 +80,6 @@ fun ProjectsPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     ,
-                transformation = null
             ) {
                 Icon(
                     Icons.Rounded.Add,
@@ -106,7 +103,6 @@ fun ProjectsPage(
             items(state.projects, key = { it.id }) { project ->
                 ProjectCard(
                     project = project,
-                    transformation = null,
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
@@ -142,7 +138,6 @@ fun ProjectsPage(
 @Composable
 private fun ProjectCard(
     project: Project,
-    transformation: SurfaceTransformation?,
     modifier: Modifier = Modifier,
     onRun: () -> Unit,
     onDelete: () -> Unit
@@ -160,7 +155,6 @@ private fun ProjectCard(
             )
         },
         modifier = modifier,
-        transformation = transformation,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),

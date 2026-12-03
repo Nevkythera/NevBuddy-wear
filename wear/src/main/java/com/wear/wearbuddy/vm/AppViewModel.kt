@@ -22,6 +22,7 @@ import com.wear.wearbuddy.data.loadCloudPage
 import com.wear.wearbuddy.data.runCloudCommand
 import com.wear.wearbuddy.data.CloudTaskRepository
 import com.wear.wearbuddy.data.ExecEnv
+import com.wear.wearbuddy.data.FoldMode
 import com.wear.wearbuddy.data.NativeLogin
 import com.wear.wearbuddy.data.OfflineTaskRepository
 import com.wear.wearbuddy.data.Project
@@ -83,6 +84,9 @@ sealed interface Overlay {
     data object Login : Overlay
     data object Accounts : Overlay
     data object About : Overlay
+    data object AppSettings : Overlay
+    data object DisplaySettings : Overlay
+    data object ConversationSettings : Overlay
     data object Storage : Overlay
     data object Artifacts : Overlay
     data object Sessions : Overlay
@@ -139,6 +143,16 @@ data class UiState(
     // 会话详情
     val history: List<ChatMessage> = emptyList(),
     val historyLoading: Boolean = false,
+    /** 全量同步进行中（手动「同步对话」）：显示半透明遮罩 + 作为并发闸门。 */
+    val historyRefreshing: Boolean = false,
+    /** 进入会话首次增量同步进行中：独立于全量闸门，避免增量遮罩挡住全量同步、或被全量半途熄灭。 */
+    val incrementalSyncing: Boolean = false,
+    /** 全局累计已收到消息条数（跨 ACP 重试单调递增、不归零）：加载动画「已收到 N 条」。 */
+    val historyProgress: Int = 0,
+    /** 已同步对话轮数（一轮=一条 USER 锚点）：加载动画「已同步 X / Y 轮」的分子。 */
+    val syncTurnsDone: Int = 0,
+    /** 本轮同步需对齐的总轮数：增量可精确算出，全量回放期动态收敛。 */
+    val syncTurnsTotal: Int = 0,
     val historySyncFailed: Boolean = false,
     val historyBusy: Boolean = false,
     val artifactPreviews: Map<String, ArtifactPreview> = emptyMap(),
@@ -156,9 +170,21 @@ data class UiState(
     // 偏好设置
     val themeColor: String = CloudSettings.THEME_BLUE,
     val language: String = CloudSettings.LANG_ZH,
-    val fontScale: String = CloudSettings.FONT_STANDARD,
+    val displayScale: Float = 1f,
+    val disableSwipeBack: Boolean = false,
+    val screenShape: Int = CloudSettings.SCREEN_SHAPE_FOLLOW,
     val ttsEnabled: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    // 对话流折叠（全局生效，移植自 CloudBuddy）
+    val foldMode: FoldMode = FoldMode.WHOLE,
+    val collapseSteps: Boolean = true,
+    val showThoughts: Boolean = false,
+    /** 滚动容器平铺：方屏时列表卡片不做缩放（圆屏恒不生效，由 MainActivity 计算）。 */
+    val flatList: Boolean = true,
+    /** 一次渲染多少轮对话（0=全部）：只裁显示窗口，不影响缓存与回放。 */
+    val historyTurns: Int = 10,
+    /** 会话级：折叠组逐条展开态（group key → 是否展开）。没记录的跟随 collapseSteps。 */
+    val stepsExpanded: Map<String, Boolean> = emptyMap(),
     // 登录表单
     val login: LoginForm = LoginForm()
 ) {
@@ -185,9 +211,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             selectedModel = settings.selectedModel,
             themeColor = settings.themeColor,
             language = settings.language,
-            fontScale = settings.fontScale,
+            displayScale = settings.displayScale,
+            disableSwipeBack = settings.disableSwipeBack,
+            screenShape = settings.screenShape,
             ttsEnabled = settings.ttsEnabled,
             hapticsEnabled = settings.hapticsEnabled,
+            foldMode = FoldMode.of(settings.foldMode),
+            collapseSteps = settings.collapseSteps,
+            showThoughts = settings.showThoughts,
+            flatList = settings.flatList,
+            historyTurns = settings.historyTurns,
             projects = projectStore.load()
         )
     )
@@ -197,6 +230,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var foregroundNow = true
     private var prevStatus: Map<String, TaskStatus> = emptyMap()
+
+    // 回放进度全局累计器：ACP 重试会新建 reducer 让 count 归零，这里按增量累加成单调总数。
+    private val replayProgress = com.wear.wearbuddy.data.ReplayProgressAccumulator()
+    private var progressTaskId: String? = null
+
+    /** 一轮 = 一条 USER 消息锚点。 */
+    private fun countTurns(messages: List<ChatMessage>): Int =
+        messages.count { it.role == ChatRole.USER }
+
     private var toastJob: Job? = null
     private var countdownJob: Job? = null
     private var historyJob: Job? = null
@@ -242,6 +284,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 replyDraft = "",
                 tasks = repo.tasks.value
             )
+        }
+        // 历史回放进度：全局累计「已收到 N 条」+「已同步 X / Y 轮」。
+        // ACP 重试会新建 reducer 让 count 归零，故按增量累加，绝不直接用 count 覆盖。
+        (repo as? CloudTaskRepository)?.onHistoryProgress = { id, count, turns ->
+            if (_ui.value.activeTaskId == id) {
+                if (progressTaskId != id) {
+                    progressTaskId = id
+                    replayProgress.reset()
+                }
+                val received = replayProgress.accept(count)
+                // 分母：全量回放期 API 无总数，用「已收轮数」与本地历史轮数的较大者动态收敛；
+                // 分子就是当前已收轮数。回放完成后由同步回调给出精确总轮数（见 onSync）。
+                val localTurns = countTurns(_ui.value.history)
+                val total = maxOf(turns, localTurns)
+                _ui.update {
+                    it.copy(
+                        historyProgress = received,
+                        syncTurnsDone = turns,
+                        syncTurnsTotal = total,
+                    )
+                }
+            }
+        }
+        // 回放达到用户设置轮数的提前发布：立即显示这批消息并熄灭异步动画，
+        // 不再死等 session/load 全量回放完成。后续回放由 onStreamChanged 静默补全。
+        // 只在本地历史为空（冷启动无缓存）时用这批部分消息填充；已有缓存则保留缓存，
+        // 避免 2 轮的部分快照覆盖掉本地已有的更丰富历史（内容倒退）。
+        (repo as? CloudTaskRepository)?.onEarlyPublish = { id, partial ->
+            if (_ui.value.activeTaskId == id) {
+                _ui.update { state ->
+                    state.copy(
+                        history = if (state.history.isEmpty()) partial else state.history,
+                        historyLoading = false,
+                        incrementalSyncing = false,
+                        historyRefreshing = false,
+                        historyProgress = 0,
+                        historyBusy = state.historyBusy && state.activeTask?.status == TaskStatus.WORKING
+                    )
+                }
+            }
         }
         if (settings.isLoggedIn) {
             val account = settings.accountHint
@@ -339,19 +421,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openTask(id: String) {
-        _ui.update {
-            it.copy(
+        _ui.update { state ->
+            // 秒显优先级：内存任务消息 > 本地磁盘缓存 > 空。
+            // 从 CloudBuddy 移植的缓存秒显，避免重进会话先空白、云端回放完才刷出来。
+            val inMemory = state.tasks.firstOrNull { task -> task.id == id }?.messages.orEmpty()
+            val initial = inMemory.ifEmpty { repo.cachedMessages(id) }
+            state.copy(
                 overlay = Overlay.TaskDetail(id),
-                history = it.tasks.firstOrNull { task -> task.id == id }?.messages.orEmpty(),
-                historyLoading = true,
+                history = initial,
+                historyLoading = initial.isEmpty(),
+                historyRefreshing = false,
+                incrementalSyncing = false,
+                historyProgress = 0,
+                syncTurnsDone = 0,
+                syncTurnsTotal = 0,
                 historySyncFailed = false,
                 historyBusy = false,
+                stepsExpanded = emptyMap(),
                 replyDraft = "",
                 cloudModel = null
             )
         }
         repo.markRead(id)
-        startHistoryWatcher(id)
+        // 进入会话首轮点亮一次异步动画，快照返回即熄灭（缓存命中走增量遮罩，空历史走全屏遮罩）。
+        // 发消息后重启 watcher 走默认 showOverlay=false，不闪动画——消除「发一轮→整段重拉」的观感。
+        startHistoryWatcher(id, showOverlay = true)
         refreshCloudModel(id)
     }
 
@@ -586,14 +680,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 详情页复用实时连接，定期检查并恢复已断开的连接。 */
-    private fun startHistoryWatcher(id: String) {
+    /**
+     * 详情页自动 watcher：回归官方 sync 逻辑——定期取一次仓库快照，本地优先。
+     *
+     * 关键：**不重建连接、不走增量双路径**。官方 [TaskRepository.loadHistory] 直接复用
+     * 存活的 ACP 连接拿 reducer 当前快照（见 WorkBuddyCloudClient.loadHistory = linkOf().snapshot），
+     * 正在推流的会话不会被打断，因此不会再出现「发一轮消息→整段重新拉取回放」。
+     *
+     * 只有「进入会话首轮」点亮一次异步动画（[incrementalSyncing]），让用户看到正在同步；
+     * 后续轮询静默刷新，不打扰阅读。发消息后重启 watcher 传 showOverlay=false，不闪动画。
+     */
+    private fun startHistoryWatcher(id: String, showOverlay: Boolean = false) {
         historyJob?.cancel()
         historyJob = viewModelScope.launch {
             var retryDelay = HISTORY_REFRESH_INTERVAL
+            var firstPass = showOverlay
             while (isActive && _ui.value.activeTaskId == id) {
                 if (foregroundNow) {
-                    val synced = refreshHistoryOnce(id)
+                    val synced = refreshHistoryOnce(id, showOverlay = firstPass)
+                    firstPass = false
                     retryDelay = if (synced) HISTORY_REFRESH_INTERVAL else (retryDelay * 2).coerceAtMost(30_000L)
                 }
                 delay(retryDelay)
@@ -605,22 +710,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value.activeTaskId?.let { startHistoryWatcher(it) }
     }
 
-    private suspend fun refreshHistoryOnce(id: String): Boolean {
+    /**
+     * 取一次云端快照并更新 history：完全照官方 [TaskRepository.loadHistory] 语义。
+     *
+     * 本地优先：activeTask.messages（实时流已写入）非空就用它，只有为空时才用云端快照——
+     * 这样正在执行/刚发的消息不会被一次快照覆盖回旧内容。快照由 [TaskRepository.loadHistory]
+     * 复用活连接取得，不重建、不全量重放。
+     *
+     * @param showOverlay 仅进入会话首轮为 true，点亮半透明异步动画；加载结束（快照返回）
+     *   立即熄灭，动画与加载严格同步，不会出现「动画结束但对话流仍在加载」。
+     */
+    private suspend fun refreshHistoryOnce(id: String, showOverlay: Boolean = false): Boolean {
         if (!settings.isLoggedIn) return false
         val source = repo
+        val withOverlay = showOverlay && _ui.value.history.isNotEmpty()
+        if (withOverlay) {
+            _ui.update { state ->
+                if (source !== repo || state.activeTaskId != id) state
+                else state.copy(incrementalSyncing = true, historyProgress = 0)
+            }
+        }
         val result = withContext(Dispatchers.IO) { runCatching { source.loadHistory(id) } }
-        _ui.update {
-            if (source !== repo || it.activeTaskId != id) return@update it
-            val current = it.activeTask
-            it.copy(
-                history = current?.messages?.takeIf { rows -> rows.isNotEmpty() }
-                    ?: result.getOrNull()?.takeIf { rows -> rows.isNotEmpty() } ?: it.history,
+        _ui.update { state ->
+            if (source !== repo || state.activeTaskId != id) return@update state
+            val current = state.activeTask
+            state.copy(
+                history = current?.messages?.takeIf { it.isNotEmpty() }
+                    ?: result.getOrNull()?.takeIf { it.isNotEmpty() } ?: state.history,
                 historyLoading = false,
                 historySyncFailed = result.isFailure,
-                historyBusy = it.historyBusy && current?.status == TaskStatus.WORKING
+                incrementalSyncing = if (withOverlay) false else state.incrementalSyncing,
+                historyProgress = 0,
+                historyBusy = state.historyBusy && current?.status == TaskStatus.WORKING
             )
         }
         return result.isSuccess
+    }
+
+    /**
+     * 手动「同步对话」：回归官方同步逻辑——取一次云端快照并对齐本地。
+     *
+     * 不再重建连接做完整回放（那是「发消息重新拉取 / 动画结束仍在加载」的根源）。
+     * [TaskRepository.loadHistory] 复用存活连接拿 reducer 当前快照；用户主动同步时以云端
+     * 快照为准整份替换（区别于 watcher 的本地优先），期间显示异步动画，快照返回即熄灭。
+     */
+    fun pullRefreshHistory() {
+        val id = _ui.value.activeTaskId ?: return
+        // 并发闸门：同步期间重复点击直接忽略。
+        if (_ui.value.historyRefreshing) return
+        val source = repo
+        viewModelScope.launch {
+            _ui.update {
+                if (it.activeTaskId == id) it.copy(
+                    historyRefreshing = true,
+                    historyProgress = 0, syncTurnsDone = 0, syncTurnsTotal = 0,
+                ) else it
+            }
+            try {
+                val remote = withContext(Dispatchers.IO) { runCatching { source.loadHistory(id) } }
+                val ok = remote.isSuccess
+                val full = remote.getOrNull().orEmpty()
+                _ui.update { state ->
+                    if (state.activeTaskId != id) return@update state
+                    state.copy(
+                        history = full.takeIf { it.isNotEmpty() } ?: state.history,
+                        historyLoading = false,
+                        historySyncFailed = !ok,
+                        syncTurnsDone = countTurns(full),
+                        syncTurnsTotal = countTurns(full),
+                    )
+                }
+                showToast(if (ok) stringsOf(settings.language).syncedNoNew
+                          else stringsOf(settings.language).historyUnavailable)
+            } finally {
+                // 无论成功/失败/会话切换都落下遮罩，避免卡死在加载态。
+                _ui.update {
+                    it.copy(historyRefreshing = false, historyProgress = 0,
+                        syncTurnsDone = 0, syncTurnsTotal = 0)
+                }
+            }
+        }
     }
 
     private fun refreshCloudModel(id: String) {
@@ -770,7 +939,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prevStatus = emptyMap()
         _ui.update { UiState(overlay = Overlay.Accounts, projects = projectStore.load(),
             selectedModel = settings.selectedModel, themeColor = settings.themeColor,
-            language = settings.language, fontScale = settings.fontScale,
+            language = settings.language, displayScale = settings.displayScale,
+            disableSwipeBack = settings.disableSwipeBack, screenShape = settings.screenShape,
             ttsEnabled = settings.ttsEnabled, hapticsEnabled = settings.hapticsEnabled) }
         repo = buildRepo()
         bindRepo()
@@ -908,11 +1078,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             usageJob?.cancel()
             profileJob?.cancel()
             _ui.update { UiState(themeColor = settings.themeColor, language = settings.language,
-                fontScale = settings.fontScale, ttsEnabled = settings.ttsEnabled,
+                displayScale = settings.displayScale, disableSwipeBack = settings.disableSwipeBack,
+                screenShape = settings.screenShape,
+                ttsEnabled = settings.ttsEnabled,
                 hapticsEnabled = settings.hapticsEnabled, projects = projectStore.load()) }
             candidate.themeColor = _ui.value.themeColor
             candidate.language = _ui.value.language
-            candidate.fontScale = _ui.value.fontScale
+            candidate.displayScale = _ui.value.displayScale
+            candidate.disableSwipeBack = _ui.value.disableSwipeBack
+            candidate.screenShape = _ui.value.screenShape
             settings = candidate
             loginSettings = null
         }
@@ -953,9 +1127,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(language = language) }
     }
 
-    fun setFontScale(scale: String) {
-        settings.fontScale = scale
-        _ui.update { it.copy(fontScale = scale) }
+    fun setDisplayScale(scale: Float) {
+        settings.displayScale = scale
+        _ui.update { it.copy(displayScale = scale) }
+    }
+
+    fun setDisableSwipeBack(enabled: Boolean) {
+        settings.disableSwipeBack = enabled
+        _ui.update { it.copy(disableSwipeBack = enabled) }
+    }
+
+    /** 屏幕形状（0 跟随系统 / 1 圆屏 / 2 方屏）：即时生效并持久化。 */
+    fun setScreenShape(shape: Int) {
+        settings.screenShape = shape
+        _ui.update { it.copy(screenShape = shape) }
     }
 
     fun setTtsEnabled(enabled: Boolean) {
@@ -969,9 +1154,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(hapticsEnabled = enabled) }
     }
 
+    // ---------- 对话流折叠（全局生效）----------
+
+    /** 切换折叠方式。两种模式的 group key 不是一套，清空逐条展开态避免串。 */
+    fun setFoldMode(mode: FoldMode) {
+        settings.foldMode = mode.key
+        _ui.update { it.copy(foldMode = mode, stepsExpanded = emptyMap()) }
+    }
+
+    /** 折叠中间步骤：全局默认，之后新产生的步骤也默认折叠；同时清空手动记录。 */
+    fun setCollapseSteps(collapsed: Boolean) {
+        settings.collapseSteps = collapsed
+        _ui.update { it.copy(collapseSteps = collapsed, stepsExpanded = emptyMap()) }
+    }
+
+    /** 展开思考过程：思考分片默认展开还是折叠。 */
+    fun setShowThoughts(show: Boolean) {
+        settings.showThoughts = show
+        _ui.update { it.copy(showThoughts = show) }
+    }
+
+    /** 手动展开/收起某条折叠组：只影响当前会话的这一条。 */
+    fun toggleSteps(key: String, expanded: Boolean) {
+        _ui.update { it.copy(stepsExpanded = it.stepsExpanded + (key to expanded)) }
+    }
+
+    /** 滚动容器平铺开关（方屏时生效）：即时持久化。 */
+    fun setFlatList(enabled: Boolean) {
+        settings.flatList = enabled
+        _ui.update { it.copy(flatList = enabled) }
+    }
+
+    /**
+     * 一次渲染多少轮对话：纯渲染窗口设置，只影响显示，不截断真相源/缓存。
+     * 同步链路回归官方全量快照，渲染层按此值裁剪最近 N 轮（见 TaskDetailScreen 的 projectTimeline）。
+     */
+    fun setHistoryTurns(turns: Int) {
+        settings.historyTurns = turns
+        _ui.update { it.copy(historyTurns = turns) }
+    }
+
     // ---------- 导航 / 生命周期 ----------
 
     fun openAbout() = _ui.update { it.copy(overlay = Overlay.About) }
+
+    fun openAppSettings() = _ui.update { it.copy(overlay = Overlay.AppSettings) }
+
+    fun openDisplaySettings() = _ui.update { it.copy(overlay = Overlay.DisplaySettings) }
+
+    fun openConversationSettings() = _ui.update { it.copy(overlay = Overlay.ConversationSettings) }
 
     fun openStorage() = _ui.update { it.copy(overlay = Overlay.Storage) }
 
@@ -1134,6 +1365,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Overlay.ModelPicker -> state.modelPickerReturnId?.let(Overlay::TaskDetail) ?: Overlay.NewChat
             is Overlay.Compose -> child.taskId?.let(Overlay::TaskDetail) ?: Overlay.NewChat
             Overlay.Workspace -> state.workspace?.taskId?.let(Overlay::TaskDetail) ?: Overlay.NewChat
+            // 二级设置子页：从「应用设置」进入，返回时必须回到「应用设置」而不是直接跳回主页。
+            // 修复「三级页返回上级直接跳到一级」的导航错误。
+            Overlay.DisplaySettings, Overlay.ConversationSettings, Overlay.Storage -> Overlay.AppSettings
             else -> null
         }
         if (parent != null) {

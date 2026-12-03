@@ -30,11 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.wear.compose.foundation.lazy.*
 import androidx.wear.compose.material3.*
-import androidx.wear.compose.material3.lazy.ResponsiveTransformationSpec
-import androidx.wear.compose.material3.lazy.TransformationVariableSpec
-import androidx.wear.compose.material3.lazy.rememberTransformationSpec
-import androidx.wear.compose.material3.lazy.transformedHeight
 import com.wear.wearbuddy.data.CloudSettings
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
 import com.wear.wearbuddy.presentation.theme.WearbuddyTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,7 +51,7 @@ class FilePickerActivity : ComponentActivity() {
         val settings = CloudSettings(this)
         val imagesOnly = intent.type == "image/*"
         setContent {
-            WearbuddyTheme(themeColor = settings.themeColor, fontScale = settings.fontScale) {
+            WearbuddyTheme(themeColor = settings.themeColor, displayScale = settings.displayScale) {
                 AppScaffold {
                     LocalFilePicker(imagesOnly, settings.language == "zh", revision, onCancel = ::finish) { uri ->
                         setResult(Activity.RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -75,14 +72,6 @@ private fun hasStorageAccess(context: Context): Boolean = if (Build.VERSION.SDK_
 
 private data class PickerEntry(val file: File, val label: String, val directory: Boolean)
 private data class FolderListing(val entries: List<PickerEntry>, val unreadable: Boolean)
-
-private val pickerRowTransformation = ResponsiveTransformationSpec.smallScreen(
-    minTransitionAreaHeightFraction = 0.50f,
-    maxTransitionAreaHeightFraction = 0.58f,
-    containerAlpha = TransformationVariableSpec(0.85f),
-    contentAlpha = TransformationVariableSpec(0.9f),
-    scale = TransformationVariableSpec(0.56f)
-)
 
 @Suppress("DEPRECATION")
 private fun listFolder(context: Context, folder: File?, imagesOnly: Boolean, zh: Boolean): FolderListing {
@@ -125,8 +114,7 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
     var error by remember { mutableStateOf<String?>(null) }
     var settingsUnavailable by remember(revision, reload) { mutableStateOf(false) }
     val granted = remember(revision, reload) { hasStorageAccess(context) }
-    val state = key(folder) { rememberTransformingLazyColumnState() }
-    val transformation = rememberTransformationSpec(pickerRowTransformation)
+    val state = key(folder) { rememberScalingLazyListState() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { reload++ }
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { reload++ }
     val listing by key(folder, revision, reload) {
@@ -161,7 +149,7 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
     }
     BackHandler { goBack() }
     ScreenScaffold(scrollState = state, contentPadding = PaddingValues(0.dp)) {
-        TransformingLazyColumn(state = state, modifier = Modifier.fillMaxSize()
+        ShapeAwareScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize()
             .testTag(if (listing == null) "picker-loading" else "picker:${folder?.absolutePath.orEmpty()}"),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 36.dp)) {
@@ -171,8 +159,7 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
                 item {
                     FilledTonalButton(
                         onClick = ::goBack,
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation)
+                        modifier = Modifier.fillMaxWidth()
                     ) { Text(if (zh) "上一级" else "Up") }
                 }
             }
@@ -180,8 +167,7 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
                 item {
                     FilledTonalButton(
                         onClick = ::requestAccess,
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation)
+                        modifier = Modifier.fillMaxWidth()
                     ) { Text(if (zh) "授权浏览手表文件" else "Allow storage access") }
                 }
                 if (settingsUnavailable) item { Text(if (zh) "手表未提供授权页面，仍可浏览可访问的文件夹。" else
@@ -207,8 +193,7 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
                         if (uri != null) onSelect(uri)
                         else error = if (zh) "文件不可读取" else "File is not readable"
                     }
-                }, modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation),
+                }, modifier = Modifier.fillMaxWidth(),
                     icon = { Icon(if (entry.directory) Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile, contentDescription = null) },
                     label = { Text(entry.label, maxLines = 2) })
             }

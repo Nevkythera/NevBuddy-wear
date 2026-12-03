@@ -15,9 +15,9 @@ fun signingValue(name: String): String =
 
 android {
     namespace = "com.wear.wearbuddy"
-    compileSdk {
-        version = release(37)
-    }
+    compileSdk = 37
+    // 依赖库（Compose 1.13 等）要求 compileSdk >= 37.1；本地已装 platform 37.1。
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId = "com.wear.wearbuddy"
@@ -77,6 +77,10 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.foundation)
+    // 官方 Wear 导航（SwipeDismissableNavHost + NavController），照搬 Neva
+    implementation(libs.compose.navigation)
+    // 标准 M3 滑块（显示大小调节）需要 androidx.compose.material3
+    implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)

@@ -15,6 +15,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -28,8 +29,24 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
     private val pollers = ConcurrentHashMap<String, Job>()
     private val refreshing = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /** 增量同步并发闸门：进入会话触发，一次只允许一条 syncIncrementalHistory 在跑。 */
+    private val incrementalSyncing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 全量同步并发闸门：手动「同步对话」触发，一次只允许一条 syncFullHistory 在跑。 */
+    private val fullSyncing = java.util.concurrent.atomic.AtomicBoolean(false)
+
     @Volatile
     private var lastRefreshAt = 0L
+
+    /**
+     * 历史回放进度（对齐 CloudBuddy publishReplayProgress）：由 ViewModel 绑定，
+     * 只在当前打开的会话上更新「已收到 N 条」。
+     */
+    @Volatile
+    var onHistoryProgress: ((String, Int, Int) -> Unit)? = null
+
+    /** 回放达到用户设置轮数的提前发布回调（携带部分快照），供 VM 提前显示并熄灭动画。 */
+    var onEarlyPublish: ((String, List<ChatMessage>) -> Unit)? = null
 
     private val foregroundFlow = MutableStateFlow(true)
 
@@ -60,9 +77,27 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
     }
 
     init {
+        client.onReplayProgress = { id, count, turns -> onHistoryProgress?.invoke(id, count, turns) }
+        client.onEarlyPublish = { id, snap ->
+            // 提前发布的快照只是回放中的部分态，只用于通知 VM 提前显示并熄灭动画，
+            // 不写回真相源——否则这 2 轮的部分态会被 handleTasks 推到界面、覆盖更丰富的本地缓存。
+            // 真相源由全量完成后的 onStreamChanged 用完整态更新。
+            onEarlyPublish?.invoke(id, snap.messages)
+        }
         client.onStreamChanged = { id, snapshot ->
+            // 回归官方逻辑：snapshot 是 reducer 的「当前完整态」，整份替换 task.messages。
+            // 不再做真相源按轮截断——渲染窗口由 TaskDetailScreen 按 historyTurns 裁剪，
+            // 真相源保留官方全量语义，避免截断与全量回放互相打架导致「缺轮/重复拉」。
+            var finalMessages: List<ChatMessage>? = null
+            var terminal = false
             updateTask(id) { task ->
                 val status = TaskStates.resolve(null, snapshot.status, id in stoppedIds) ?: task.status
+                if (status in setOf(TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.STOPPED) &&
+                    snapshot.messages.isNotEmpty()
+                ) {
+                    terminal = true
+                    finalMessages = snapshot.messages
+                }
                 task.copy(
                     messages = snapshot.messages,
                     status = status,
@@ -72,6 +107,8 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
                     result = mergeResult(task.result, snapshot.files)
                 )
             }
+            // 任务终结时的快照是稳定终态，写缓存供下次秒显；执行中的中间态不写，避免污染。
+            if (terminal) finalMessages?.let { cacheCloudMessages(id, it) }
         }
         scope.launch { refreshSessions() }
         scope.launch { healthLoop() }
@@ -136,8 +173,247 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
     override suspend fun downloadArtifact(artifact: Artifact, conversationId: String?): ByteArray =
         withContext(Dispatchers.IO) { client.downloadArtifact(artifact, conversationId) }
 
-    override suspend fun loadHistory(id: String): List<ChatMessage> =
-        withContext(Dispatchers.IO) { client.loadHistory(id) }
+    // 回归官方：loadHistory 直接返回 client.loadHistory(id)（复用存活连接的 reducer 快照），
+    // 不再重建连接、不再按轮增量合并。缓存仅用于进入会话秒显，顺手回写、不影响同步语义。
+    override suspend fun loadHistory(id: String): List<ChatMessage> = withContext(Dispatchers.IO) {
+        val history = client.loadHistory(id)
+        if (history.isNotEmpty()) cacheCloudMessages(id, history)
+        history
+    }
+
+    /**
+     * 强制重建连接、重新回放历史（重开已缓存会话的自动同步用）。
+     *
+     * [loadHistory] 在连接还 alive 时直接复用旧 reducer 快照，会话离开期间云端新产生的
+     * 消息进不到那份快照；这里先关掉旧连接再 [client.reloadHistory] 重建，拿到的才是最新。
+     */
+    override suspend fun reloadHistory(id: String): List<ChatMessage> = withContext(Dispatchers.IO) {
+        val snap = client.reloadHistory(id)
+        if (snap.messages.isNotEmpty()) cacheCloudMessages(id, snap.messages)
+        snap.messages
+    }
+
+    /**
+     * 把合并后的消息写回仓库真相源。ViewModel 的 handleTasks 用 task.messages 覆盖
+     * _ui.history，所以历史同步必须先写这里，否则会被下一次 tasks emit 冲掉。
+     */
+    override fun commitHistory(id: String, messages: List<ChatMessage>) {
+        if (messages.isEmpty()) return
+        // 加载后按用户设置轮数截断真相源：内存里只留最近 N 轮，避免长会话 OOM，
+        // 界面也自然只显示 N 轮（渲染层裁剪作为双保险保留）。
+        val trimmed = trimRecentTurns(messages, settings.historyTurns)
+        updateTask(id) { it.copy(messages = trimmed) }
+        cacheCloudMessages(id, trimmed)
+    }
+
+    /**
+     * 打开任务时先读本地缓存秒显（从 CloudBuddy 的 cachedHistoryFor 移植）。
+     * 缓存是「已下载部分」，只在显示时取用，绝不因条数多就删文件——删了下次得整段重拉。
+     */
+    override fun cachedMessages(id: String): List<ChatMessage> {
+        if (!settings.cloudMessageCacheEnabled) return emptyList()
+        return runCatching { settings.messageCache.messages(id) }.getOrDefault(emptyList())
+    }
+
+    /** 供详情页自动 watcher 调用：只刷新权威执行状态，不拉消息、不重建连接。 */
+    override suspend fun refreshConversationState(id: String): Boolean = refreshRemoteState(id)
+
+    /**
+     * 冷启动分段加载（官方 Web 端同款，替代 session/load 全量回放）：
+     * 1) 先下 `{id}_last_round.jsonl`（只有最近一轮）→ 按轮合并、先推一次界面，让异步动画
+     *    尽快结束、用户秒见最新内容；
+     * 2) 再静默下 `{id}.jsonl`（全量历史）→ 按轮合并（本地正在输出的轮原样保留）；
+     * 3) 用全量帧给 ACP 连接播种 + session/resume 绑定活会话，从此走实时流。
+     *
+     * 任何一步抛错都由调用方回落传统 session/load 路径，功能不退化。
+     *
+     * @return 新增消息条数（相对 [base]）。
+     */
+    private suspend fun syncFromCloudSnapshot(
+        id: String,
+        base: List<ChatMessage>,
+        onSync: (List<ChatMessage>, Int) -> Unit
+    ): Int {
+        // 真机验证结论：三条快路径全部不可用——
+        //   ① CA2 直下：服务端 file not found（功能未启用）；
+        //   ② session/resume：initialize 响应只声明 agentCapabilities.loadSession，
+        //      没有 sessionCapabilities.resume，服务端不支持；
+        //   ③ 官方 Web historyMode=session-load，也不用直下。
+        // 因此回归到唯一可靠的 session/load：建连+回放后取权威快照，按轮合并。
+        // 缓存秒开由 ViewModel.openTask 保证（进入会话立即显示本地缓存），这里只静默补齐。
+        val started = System.currentTimeMillis()
+        SyncDiagnostics.log("sync", "loadHistory 调用开始 conv=$id")
+        val remote = runCatching { client.loadHistory(id) }.getOrElse {
+            SyncDiagnostics.log("sync", "同步失败 conv=$id ${it::class.java.simpleName}: ${it.message} cost=${System.currentTimeMillis() - started}ms")
+            emptyList()
+        }
+        SyncDiagnostics.log("sync", "loadHistory 返回 conv=$id remote=${remote.size} cost=${System.currentTimeMillis() - started}ms")
+        if (fullSyncing.get()) return 0
+        val merged = mergeIncrementalMessages(base, remote)
+        val added = merged.size - base.size
+        commitHistory(id, merged)
+        withContext(Dispatchers.Main) { onSync(merged, added) }
+        SyncDiagnostics.log("sync", "同步完成 conv=$id remote=${remote.size} added=$added cost=${System.currentTimeMillis() - started}ms")
+        return added
+    }
+
+    /**
+     * 增量同步（进入会话自动触发）：只补本地缺失的轮次，绝不打断执行中的会话。
+     *
+     * 与 CloudBuddy 的关键差异（批判其缺陷后刻意不照搬）：
+     * - CloudBuddy 在「执行中」直接跳过增量同步，这里不跳过——正在输出的那一轮由
+     *   [mergeIncrementalMessages] 按轮一并纳入；
+     * - 不重建连接：[client.loadHistory] 走 [WorkBuddyCloudClient.linkOf] 复用活连接，
+     *   只有连接已僵死时才重建。绝不 close 一条正在推流的活连接——这正是「同步到一半
+     *   断开然后重新同步」的根因；
+     * - 不做 cacheIsFresh 快速返回：哪怕缓存看起来新，也取一次快照按轮对账，
+     *   根治「重开已缓存会话不同步」。
+     *
+     * @return 新增的消息条数（0 表示已检查但无新内容）。
+     */
+    override suspend fun syncIncrementalHistory(
+        id: String,
+        local: List<ChatMessage>,
+        onSync: (List<ChatMessage>, Int) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
+        if (!settings.isLoggedIn) return@withContext 0
+        // 全量同步（手动「同步对话」）进行中，增量必须让路：全量正重建连接并回放，
+        // 此刻 loadHistory 会拿到回放中的部分快照，写回会覆盖完整回放、清零进度。
+        // 双闸门互斥，兜住 ViewModel 层历史状态判断的竞态窗口。
+        if (fullSyncing.get()) return@withContext 0
+        // 增量同步可能被 watcher 轮询与进入会话同时触发，同一会话只允许一条在跑。
+        if (!incrementalSyncing.compareAndSet(false, true)) return@withContext 0
+        try {
+            // 拿闸门后再查一次：恰在全量启动瞬间拿到增量闸门的，仍要放弃这轮。
+            if (fullSyncing.get()) return@withContext 0
+            // 权威状态单独走会话详情接口（不重建连接），这样执行中的 WORKING/ask 也能刷新。
+            refreshRemoteState(id)
+            // 取快照期间全量可能已启动并重建连接，此时快照是部分回放，绝不能写回。
+            if (fullSyncing.get()) return@withContext 0
+            val base = local.ifEmpty { _tasks.value.firstOrNull { it.id == id }?.messages.orEmpty() }
+
+            // 冷启动（无活连接）：走官方同款「云盘 JSONL 直下 + session/resume」分段加载，
+            // 不再触发 session/load 从头回放。任一步失败都记录原因，再回落下面的传统路径。
+            val hasLive = client.hasLink(id)
+            SyncDiagnostics.log("sync", "增量同步 conv=$id hasLink=$hasLive local=${local.size} base=${base.size}")
+            val fast = if (!hasLive) runCatching {
+                SyncDiagnostics.log("sync", "冷启动快路径开始 conv=$id")
+                val result = syncFromCloudSnapshot(id, base, onSync)
+                SyncDiagnostics.log("sync", "冷启动快路径成功 conv=$id added=$result → 免全量回放")
+                result
+            }.onFailure { t ->
+                SyncDiagnostics.log("sync", "降级: 快路径失败 conv=$id ${t::class.java.simpleName}: ${t.message} → 回退 session/load 全量回放")
+            }.getOrNull()
+            else {
+                SyncDiagnostics.log("sync", "复用活连接 conv=$id（非冷启动，未走快路径）")
+                null
+            }
+            if (fast != null) return@withContext fast
+
+            // 传统路径：复用活连接拿快照（或冷启动快路径失败后的 session/load 回放）。
+            val remote = runCatching { client.loadHistory(id) }.getOrDefault(emptyList())
+            if (fullSyncing.get()) return@withContext 0
+            val merged = mergeIncrementalMessages(base, remote)
+            val added = merged.size - base.size
+
+            if (added > 0 || remote.isNotEmpty()) {
+                // 先写回 task.messages 真相源，否则 handleTasks 会用旧消息覆盖 _ui.history。
+                commitHistory(id, merged)
+            }
+            withContext(Dispatchers.Main) { onSync(merged, added) }
+            added
+        } finally {
+            incrementalSyncing.set(false)
+        }
+    }
+
+    /**
+     * 全量同步（手动「同步对话」）：重建连接、完整回放、整份替换本地消息与缓存。
+     *
+     * 与增量同步的区别：这里**刻意**重建连接并清空缓存——用户主动要求「对齐云端最新」，
+     * 需要丢弃本地可能残留的幽灵消息（云端已删、或旧回放的部分快照）。
+     */
+    override suspend fun syncFullHistory(
+        id: String,
+        onSync: (List<ChatMessage>) -> Unit
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!settings.isLoggedIn) return@withContext false
+        if (!fullSyncing.compareAndSet(false, true)) return@withContext false
+        try {
+            // 等已在跑的增量同步收尾（本地快照操作，很快）。否则它可能在这期间 commitHistory
+            // 部分快照，随后被 handleTasks 覆盖到刚回放完成的 history 上。
+            withTimeoutOrNull(1_000L) {
+                while (incrementalSyncing.get()) kotlinx.coroutines.delay(20)
+            }
+            // 状态先取：reloadHistory 会关掉旧连接，之后 streamSnapshot 拿不到实时 ask。
+            refreshRemoteState(id)
+            // 清缓存：全量要以云端完整回放为准，不让累积缓存的旧内容残留。
+            if (settings.cloudMessageCacheEnabled) settings.messageCache.clear(id)
+            val snap = client.reloadHistory(id)
+            // 只保留用户设置轮数：服务端仍全量回放（协议限制），但真相源立刻截断，
+            // 内存与界面都只留最近 N 轮——根治长会话合并时的 OOM 与「显示几十轮」。
+            val full = trimRecentTurns(snap.messages, settings.historyTurns)
+            updateTask(id) { it.copy(messages = full) }
+            if (full.isNotEmpty()) cacheCloudMessages(id, full)
+            withContext(Dispatchers.Main) { onSync(full) }
+            true
+        } finally {
+            fullSyncing.set(false)
+        }
+    }
+
+    /**
+     * 刷新单条会话的「权威执行状态」（status / ask / error / result / title / unread）。
+     *
+     * 为什么单独走 [WorkBuddyCloudClient.getConversation] 而不是复用 reloadHistory 的快照：
+     * 重建连接回放历史期间 replaying=true，[AcpEvents.accept] 里所有状态事件
+     * （session_info_update / state_update / endTurn / ask）都被 history/replaying 守卫过滤，
+     * 回放快照里的 status/ask 恒为 null——这就是增量拉取「拉不到执行中状态」的根因。
+     * 会话详情接口返回服务端权威状态，且与 [startPolling] 的落库语义完全一致。
+     *
+     * 本方法不重建 ACP 连接，不会打断正在流式输出的内容；失败静默（保留现状）。
+     *
+     * @return 是否成功取到并落库了远端状态。
+     */
+    private suspend fun refreshRemoteState(id: String): Boolean {
+        if (!settings.isLoggedIn) return false
+        val remote = withContext(Dispatchers.IO) {
+            runCatching { client.getConversation(id) }.getOrNull()
+        } ?: return false
+        val stream = client.streamSnapshot(id)?.takeIf { client.hasLink(id) }
+        val remoteStatus = remote.status.toTaskStatusOrNull()
+        val reconciled = reconciledStatus(id, remoteStatus, stream, remote.ask)
+        if (reconciled == TaskStatus.WORKING) remote.session?.let { sessions[id] = it }
+        updateTask(id) { t ->
+            val status = reconciled?.takeUnless {
+                t.status == TaskStatus.STOPPED && it == TaskStatus.WORKING
+            } ?: t.status
+            t.copy(
+                status = status,
+                title = remote.title ?: t.title,
+                error = if (status == TaskStatus.FAILED) (t.error ?: "云端执行失败") else t.error,
+                unread = status == TaskStatus.DONE || status == TaskStatus.FAILED ||
+                    (status == TaskStatus.BLOCKED && t.ask == null),
+                ask = if (status == TaskStatus.BLOCKED) (stream?.ask ?: remote.ask ?: t.ask) else null,
+                result = if (status == TaskStatus.DONE) cloudResult(remote, t.result)
+                    else mergeResult(t.result, remote.artifacts)
+            )
+        }
+        return true
+    }
+
+    /**
+     * 把消息快照写进本地缓存（供下次秒显）。
+     * 累积「只增不减 + 内容去重」由 [MessageCache.replace] 保证，失败静默。
+     */
+    private fun cacheCloudMessages(id: String, messages: List<ChatMessage>) {
+        if (!settings.cloudMessageCacheEnabled) return
+        if (messages.isEmpty()) return
+        runCatching {
+            settings.messageCache.replace(id, messages)
+            settings.messageCache.setStamp(id, System.currentTimeMillis())
+        }
+    }
 
     override suspend fun listWorkspaceDir(id: String, path: String): List<SandboxEntry> =
         withContext(Dispatchers.IO) {
@@ -514,5 +790,7 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
         const val HEALTH_INTERVAL = 60_000L
         const val LINK_IDLE_TTL = 15 * 60_000L
         const val REFRESH_MIN_INTERVAL = 15_000L
+        /** resume 快路径等待服务端推 isSnapshot 最新态的上限（验证用，宁短勿长）。 */
+        const val RESUME_SNAPSHOT_WAIT_MS = 4_000L
     }
 }

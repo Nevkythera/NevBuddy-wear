@@ -18,8 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
@@ -29,7 +29,6 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import com.wear.wearbuddy.presentation.LocalStrings
 import com.wear.wearbuddy.presentation.SectionCard
@@ -43,14 +42,15 @@ import java.util.Locale
 fun StorageScreen(modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val context = LocalContext.current
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
     var cacheBytes by remember { mutableStateOf(dirSize(context.cacheDir)) }
     var dataBytes by remember { mutableStateOf(dirSize(context.filesDir)) }
     var confirming by remember { mutableStateOf(false) }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
-        TransformingLazyColumn(
+    ScreenScaffold(scrollState = listState, modifier = modifier,
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
+        ShapeAwareScalingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = padding + PaddingValues(
@@ -65,7 +65,6 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
-                    transformation = null
                 ) {
                     Text(s.storageTitle)
                 }
@@ -74,7 +73,6 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                 SectionCard(
                     title = s.storageTitle,
                     shape = RoundedCornerShape(16.dp),
-                    transformation = null,
                     modifier = Modifier
                         .fillMaxWidth()
                         
@@ -99,7 +97,6 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
-                    transformation = null
                 ) {
                     Icon(
                         Icons.Rounded.Delete,
@@ -120,7 +117,6 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
-                    transformation = null
                 ) {
                     Icon(
                         Icons.Rounded.Refresh,

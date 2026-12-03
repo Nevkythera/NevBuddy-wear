@@ -79,6 +79,53 @@ class AcpEventsTest {
                 .put("sessionUpdate", "session_info_update").put("_meta", meta)))
     }
 
+    @Test fun `replay beyond retain window keeps only latest whole turns`() {
+        val events = AcpEvents("task")
+        // 造 100 轮：每轮一条 USER + 一条 ASSISTANT。
+        repeat(100) { i ->
+            events.beginTurn("q$i")
+            events.accept(chunk("agent_message_chunk", "a$i"), false)
+        }
+        val snap = events.snapshot()
+        val userMsgs = snap.messages.filter { it.role == ChatRole.USER }
+        // 上限 80 轮；完整的最后一轮 q99/a99 必在，最早的 q0 已被丢弃。
+        assertEquals(AcpEvents.MAX_RETAINED_TURNS, userMsgs.size)
+        assertEquals("q99", userMsgs.last().text)
+        assertEquals("q20", userMsgs.first().text)
+        assertTrue(snap.messages.none { it.role == ChatRole.USER && it.text == "q0" })
+        // 每次 snapshot 都是被裁剪后的有界列表（最先的 USER 是 q20，说明整轮丢弃未切断）。
+        assertEquals("a99", snap.messages.last().text)
+    }
+
+    @Test fun `progress counters stay monotonic across window trim`() {
+        val events = AcpEvents("task")
+        repeat(AcpEvents.MAX_RETAINED_TURNS + 20) { i ->
+            events.beginTurn("q$i")
+            events.accept(chunk("agent_message_chunk", "a$i"), false)
+        }
+        // 列表被裁剪到 80 轮，但累计计数仍报告完整的 100 轮 / 200 条，供进度显示。
+        assertEquals(100, events.turnCount())
+        assertEquals(200, events.messageCount())
+        assertEquals(AcpEvents.MAX_RETAINED_TURNS, events.snapshot().messages.filter { it.role == ChatRole.USER }.size)
+    }
+
+    @Test fun `window never splits a turn and preserves long single message`() {
+        val events = AcpEvents("task")
+        repeat(AcpEvents.MAX_RETAINED_TURNS + 5) { i ->
+            events.beginTurn("q$i")
+            if (i == AcpEvents.MAX_RETAINED_TURNS + 4) {
+                // 最后一轮的超长输出必须完整保留（窗口裁剪不影响正在输出的轮）。
+                events.accept(chunk("agent_message_chunk", "文".repeat(5000)), false)
+            } else {
+                events.accept(chunk("agent_message_chunk", "a$i"), false)
+            }
+        }
+        val snap = events.snapshot()
+        assertEquals("文".repeat(5000), snap.messages.last().text)
+        // 第一条必是 USER 锚点（整轮边界），不是半轮里的 ASSISTANT。
+        assertEquals(ChatRole.USER, snap.messages.first().role)
+    }
+
     @Test fun `thought and final output retain whitespace and more than 4000 characters`() {
         val events = AcpEvents("task")
         events.beginTurn("write a report")

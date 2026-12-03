@@ -1,5 +1,12 @@
 # Wearbuddy
 
+> **Fork 声明**：本仓库是 [Nevkythera/Wearbuddy](https://github.com/Nevkythera/Wearbuddy)，
+> 由上游主项目 [Oride-it/Wearbuddy](https://github.com/Oride-it/Wearbuddy) Fork 而来。
+> 主项目是独立运行在 Wear OS 上的 WorkBuddy 官方客户端；本 Fork 在主项目基础上做了二次开发
+> （会话同步逻辑回归官方语义、渲染轮数窗口、对话折叠、Markdown 富文本、Neva 导航/动画与
+> 退出动画、OOM 防护等）。本 Fork 独立维护，不代表主项目官方立场，也不向上游提交合并请求。
+> 上游的原始实现与版权归主项目作者所有，本 Fork 遵循主项目的 MIT 许可证。
+
 独立运行在 Wear OS 上的 WorkBuddy 客户端，使用官方 Wear Compose Material 3 / Material 3 Expressive 组件。
 
 ## 功能

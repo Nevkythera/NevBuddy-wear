@@ -12,9 +12,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Folder
@@ -58,12 +58,13 @@ fun WorkspaceScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val ws = state.workspace ?: return
     val s = LocalStrings.current
     val haptic = rememberClickHaptic()
-    val listState = rememberLazyListState()
+    val listState = rememberScalingLazyListState()
     val rotaryFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { rotaryFocus.requestFocus() }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp)) {
-        LazyColumn(
+    ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp),
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(listState) }) {
+        ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().rotaryScrollable(
                 RotaryScrollableDefaults.behavior(listState), rotaryFocus
@@ -77,7 +78,7 @@ fun WorkspaceScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             item(key = "header") {
-                ListHeader {
+                ListHeader(modifier = Modifier.fillMaxWidth()) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -109,7 +110,6 @@ fun WorkspaceScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             actions.openWorkspaceParent()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        transformation = null
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
@@ -141,7 +141,6 @@ fun WorkspaceScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             actions.retryWorkspaceDir()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        transformation = null,
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
                             contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -175,7 +174,7 @@ fun WorkspaceScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         taskId = ws.taskId,
                         file = artifact,
                         preview = state.artifactPreviews[artifactPreviewKey(ws.taskId, artifact.uri)],
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -189,7 +188,6 @@ private fun DirectoryRow(name: String, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        transformation = null,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface

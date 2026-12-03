@@ -1,6 +1,7 @@
 package com.wear.wearbuddy.data
 
 import android.content.Context
+import java.io.File
 import java.net.URLEncoder
 
 /**
@@ -16,6 +17,17 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
 
     /** 浏览器式 cookie 罐：登录与云端接口共用，登录后长期存续。 */
     val cookies = CookieStore(context, if (profileId == "legacy") "wearbuddy" else "wearbuddy_account_$profileId")
+
+    /**
+     * 云端会话消息的本地磁盘缓存（按账号隔离）。
+     * 打开任务时先秒显这份缓存，再后台增量补云端新内容；写盘失败静默，缓存坏了不该影响对话。
+     */
+    internal val messageCache = MessageCache(File(context.applicationContext.filesDir, "cloud_cache_$profileId"))
+
+    /** 云端消息缓存开关（默认开；关掉后不秒显也不落盘）。 */
+    var cloudMessageCacheEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CLOUD_CACHE_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_CLOUD_CACHE_ENABLED, value).apply()
 
     /** WorkBuddy 云上模式站点；登录页与 console 接口同在此域下。 */
     var baseUrl: String
@@ -74,15 +86,43 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         get() = prefs.getString(KEY_THEME_COLOR, THEME_BLUE).orEmpty().ifBlank { THEME_BLUE }
         set(value) = prefs.edit().putString(KEY_THEME_COLOR, value).apply()
 
-    /** 界面语言（zh / en）。 */
+    /**
+     * 界面语言（zh / en）。
+     *
+     * 【暂时性·强制中文】当前阶段产品要求全部强制中文：读取恒返回 [LANG_ZH]，
+     * 但保留原有存储/切换/英文文案的全部代码，未来恢复多语言时只需把 [FORCE_CHINESE]
+     * 改为 false（或删除该判断）即可，无需重写任何代码。
+     * 注意不能在 stringsOf() 里改：那里用 stringsOf(LANG_EN) 做「当前是否英文」的身份判断，
+     * 强制返回中文会让该判断反转；故在数据源头统一强制。
+     */
     var language: String
-        get() = prefs.getString(KEY_LANGUAGE, LANG_ZH).orEmpty().ifBlank { LANG_ZH }
+        get() = if (FORCE_CHINESE) LANG_ZH
+                else prefs.getString(KEY_LANGUAGE, LANG_ZH).orEmpty().ifBlank { LANG_ZH }
         set(value) = prefs.edit().putString(KEY_LANGUAGE, value).apply()
 
-    /** 字体大小（small / standard / large）。 */
-    var fontScale: String
-        get() = prefs.getString(KEY_FONT_SCALE, FONT_STANDARD).orEmpty().ifBlank { FONT_STANDARD }
-        set(value) = prefs.edit().putString(KEY_FONT_SCALE, value).apply()
+    /**
+     * 应用显示大小系数（0.5~1.5，默认 1.0）：等比缩放 Density.density，dp 与 sp 一起放大，
+     * 图标/按钮/间距/文字都跟随。复刻 Neva 的实现，替换原「字体大小」三档设置。
+     */
+    var displayScale: Float
+        get() = prefs.getFloat(KEY_DISPLAY_SCALE, DEFAULT_DISPLAY_SCALE)
+        set(value) = prefs.edit().putFloat(KEY_DISPLAY_SCALE, value).apply()
+
+    /** 是否禁用应用内右划返回（默认关，保留右划）。开启后只能由系统返回键控制。 */
+    var disableSwipeBack: Boolean
+        get() = prefs.getBoolean(KEY_DISABLE_SWIPE_BACK, DEFAULT_DISABLE_SWIPE_BACK)
+        set(value) = prefs.edit().putBoolean(KEY_DISABLE_SWIPE_BACK, value).apply()
+
+    /**
+     * 屏幕形状偏好：0=跟随系统，1=圆屏，2=方屏，默认 0（跟随系统）。
+     *
+     * 复刻 Neva 的 SettingsStore.screenShape。设备真实形状由系统 Configuration 报告，
+     * App 无法改；这里只保存用户选择，由 MainActivity 配合系统 isScreenRound 算出最终
+     * 形状，并通过 LocalSquareShape 控制那几个对形状敏感的控件（顶部时间/滚动虫条/大按钮）。
+     */
+    var screenShape: Int
+        get() = prefs.getInt(KEY_SCREEN_SHAPE, SCREEN_SHAPE_FOLLOW)
+        set(value) = prefs.edit().putInt(KEY_SCREEN_SHAPE, value).apply()
 
     /** 朗读设置：任务完成后朗读结果。 */
     var ttsEnabled: Boolean
@@ -93,6 +133,37 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
     var hapticsEnabled: Boolean
         get() = prefs.getBoolean(KEY_HAPTICS, true)
         set(value) = prefs.edit().putBoolean(KEY_HAPTICS, value).apply()
+
+    // ===== 对话流折叠（全局生效，移植自 CloudBuddy 三套折叠逻辑）=====
+
+    /** 折叠方式：whole 整轮折叠 / body 只折思考与工具。 */
+    var foldMode: String
+        get() = prefs.getString(KEY_FOLD_MODE, com.wear.wearbuddy.data.FoldMode.DEFAULT)
+            .orEmpty().ifBlank { com.wear.wearbuddy.data.FoldMode.DEFAULT }
+        set(value) = prefs.edit().putString(KEY_FOLD_MODE, value).apply()
+
+    /** 折叠中间步骤：只保留提问与最终回答，之后新产生的步骤也默认折叠。 */
+    var collapseSteps: Boolean
+        get() = prefs.getBoolean(KEY_COLLAPSE_STEPS, true)
+        set(value) = prefs.edit().putBoolean(KEY_COLLAPSE_STEPS, value).apply()
+
+    /** 展开思考过程：思考分片默认展开还是折叠。 */
+    var showThoughts: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_THOUGHTS, false)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_THOUGHTS, value).apply()
+
+    /** 滚动容器平铺：默认开启，仅方屏时生效——列表卡片不做缩放/淡出。 */
+    var flatList: Boolean
+        get() = prefs.getBoolean(KEY_FLAT_LIST, true)
+        set(value) = prefs.edit().putBoolean(KEY_FLAT_LIST, value).apply()
+
+    /**
+     * 一次渲染多少轮对话：只渲染最近 N 轮，更早的往上翻再加载；0 表示全部。
+     * 仅控制显示窗口，不影响缓存与回放（session/load 仍全量回放）。默认 10 轮。
+     */
+    var historyTurns: Int
+        get() = prefs.getInt(KEY_HISTORY_TURNS, 10)
+        set(value) = prefs.edit().putInt(KEY_HISTORY_TURNS, value.coerceIn(0, 1000)).apply()
 
     /** 官方登录页地址（auth-v2 链路，实测能收到短信的就是这一个）。 */
     fun loginPageUrl(): String {
@@ -165,9 +236,21 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         const val LANG_ZH = "zh"
         const val LANG_EN = "en"
 
-        const val FONT_SMALL = "small"
-        const val FONT_STANDARD = "standard"
-        const val FONT_LARGE = "large"
+        /**
+         * 【暂时性】强制中文开关：true=忽略用户语言选择、界面恒为中文。
+         * 未来恢复多语言时改为 false 即可，语言切换与英文文案代码均已保留。
+         */
+        const val FORCE_CHINESE = true
+
+        /** 显示大小范围与步进，与 Neva 一致：0.5~1.5，步进 0.1。 */
+        const val DISPLAY_SCALE_MIN = 0.5f
+        const val DISPLAY_SCALE_MAX = 1.5f
+        const val DISPLAY_SCALE_STEPS = 9
+
+        /** 屏幕形状偏好取值，与 Neva SettingsStore.screenShape 对应。 */
+        const val SCREEN_SHAPE_FOLLOW = 0
+        const val SCREEN_SHAPE_ROUND = 1
+        const val SCREEN_SHAPE_SQUARE = 2
 
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_LOGGED_IN = "logged_in"
@@ -179,8 +262,18 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         private const val KEY_EXTREME_SAVER = "extreme_saver"
         private const val KEY_THEME_COLOR = "theme_color"
         private const val KEY_LANGUAGE = "language"
-        private const val KEY_FONT_SCALE = "font_scale"
+        private const val KEY_DISPLAY_SCALE = "display_scale"
+        private const val KEY_DISABLE_SWIPE_BACK = "disable_swipe_back"
+        private const val KEY_SCREEN_SHAPE = "screen_shape"
         private const val KEY_TTS = "tts_enabled"
         private const val KEY_HAPTICS = "haptics_enabled"
+        private const val KEY_FOLD_MODE = "fold_mode"
+        private const val KEY_COLLAPSE_STEPS = "collapse_steps"
+        private const val KEY_SHOW_THOUGHTS = "show_thoughts"
+        private const val KEY_FLAT_LIST = "flat_list"
+        private const val KEY_HISTORY_TURNS = "history_turns"
+        private const val KEY_CLOUD_CACHE_ENABLED = "cloud_cache_enabled"
+        private const val DEFAULT_DISPLAY_SCALE = 1f
+        private const val DEFAULT_DISABLE_SWIPE_BACK = false
     }
 }

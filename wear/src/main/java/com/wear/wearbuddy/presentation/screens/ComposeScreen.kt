@@ -42,20 +42,20 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import com.wear.wearbuddy.presentation.plus
 import com.wear.wearbuddy.presentation.LocalStrings
+import com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator
+import com.wear.wearbuddy.presentation.components.SquareEdgeButton
 import com.wear.wearbuddy.presentation.rememberClickHaptic
 import com.wear.wearbuddy.vm.AppViewModel
 import com.wear.wearbuddy.vm.PendingAttachment
@@ -76,7 +76,7 @@ fun ComposeScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val haptic = rememberClickHaptic()
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
 
     val text = if (taskId == null) state.draft else state.replyDraft
     val setText = if (taskId == null) actions::setDraft else actions::setReplyDraft
@@ -127,8 +127,9 @@ fun ComposeScreen(
         scrollState = listState,
         modifier = modifier,
         contentPadding = PaddingValues(0.dp),
+        scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         edgeButton = {
-            EdgeButton(
+            SquareEdgeButton(
                 onClick = {
                     haptic()
                     actions.submitCompose(taskId, text, attachments)
@@ -141,7 +142,7 @@ fun ComposeScreen(
             }
         }
     ) { padding ->
-        TransformingLazyColumn(
+        ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = padding + PaddingValues(
@@ -160,7 +161,6 @@ fun ComposeScreen(
                 Card(
                     onClick = {},
                     modifier = Modifier.fillMaxWidth(),
-                    transformation = null
                 ) {
                     Text(
                         s.messageLabel,
@@ -200,7 +200,6 @@ fun ComposeScreen(
                         attachments = attachments.filterNot { it.uri == att.uri }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    transformation = null
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -242,7 +241,6 @@ fun ComposeScreen(
                         },
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        transformation = null
                     ) {
                         Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -255,7 +253,6 @@ fun ComposeScreen(
                         },
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        transformation = null
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -272,7 +269,6 @@ fun ComposeScreen(
                         runCatching { fileLauncher.launch(Intent(context, com.wear.wearbuddy.presentation.FilePickerActivity::class.java).setType("*/*")) }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    transformation = null
                 ) {
                     Icon(Icons.Rounded.InsertDriveFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -294,7 +290,6 @@ fun ComposeScreen(
                         },
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        transformation = null
                     ) {
                         Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -307,7 +302,6 @@ fun ComposeScreen(
                         },
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        transformation = null
                     ) {
                         Icon(Icons.Rounded.KeyboardReturn, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))

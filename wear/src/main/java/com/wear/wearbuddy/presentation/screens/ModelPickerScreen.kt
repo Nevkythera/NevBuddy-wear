@@ -20,9 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
@@ -30,10 +30,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
-import androidx.wear.compose.material3.lazy.rememberTransformationSpec
-import androidx.wear.compose.material3.lazy.transformedHeight
 import com.wear.wearbuddy.data.RemoteModel
 import com.wear.wearbuddy.presentation.LocalStrings
 import com.wear.wearbuddy.presentation.rememberClickHaptic
@@ -71,12 +68,12 @@ internal fun ModelPickerContent(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
-    val listState = rememberTransformingLazyColumnState()
-    val transformation = rememberTransformationSpec()
+    val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
 
-    ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp)) {
-        TransformingLazyColumn(
+    ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp),
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(listState) }) {
+        ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -87,10 +84,9 @@ internal fun ModelPickerContent(
                 bottom = 40.dp
             )
         ) {
-            item(key = "header", contentType = "header") {
+            item(key = "header") {
                 ListHeader(
                     modifier = Modifier.fillMaxWidth(),
-                    transformation = null
                 ) {
                     Text(s.modelPickerTitle)
                 }
@@ -122,7 +118,7 @@ internal fun ModelPickerContent(
                 }
             }
 
-            items(state.models, key = { "model:${it.id}" }, contentType = { "model" }) { model ->
+            items(state.models, key = { "model:${it.id}" }) { model ->
                 val selected = model.id == state.selectedModel
                 // Keep the text animation idle during a drag or fling.
                 val nameMarquee = if (listState.isScrollInProgress) Modifier else Modifier.basicMarquee()
@@ -133,9 +129,7 @@ internal fun ModelPickerContent(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation),
+                        .heightIn(min = 52.dp),
                     colors = if (selected) {
                         ButtonDefaults.filledVariantButtonColors()
                     } else {

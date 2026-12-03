@@ -11,3 +11,15 @@
 
 # org.json 在部分设备上由 boot classpath 提供
 -dontwarn org.json.**
+
+# 系统返回动画：复用官方 dismiss 分支，反射调用 SwipeToDismissBoxState 的
+# getSwipeableState$compose_foundation()（Kotlin internal / JVM public）取出
+# SwipeableV2State，再 animateTo(Dismissed)。R8 会重命名 internal 方法，必须 keep 方法名。
+-keep class androidx.wear.compose.foundation.SwipeToDismissBoxState {
+    public androidx.wear.compose.foundation.SwipeableV2State getSwipeableState$compose_foundation();
+}
+# animateTo 是 suspend 方法，JVM 签名 animateTo(Object targetValue, float velocity, Continuation)
+# 返回值为 Object（suspend 桥接），用 *** 通配返回类型。
+-keep class androidx.wear.compose.foundation.SwipeableV2State {
+    *** animateTo(...);
+}

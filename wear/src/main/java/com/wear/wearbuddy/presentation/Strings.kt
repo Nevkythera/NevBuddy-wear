@@ -22,6 +22,8 @@ interface LocalizedStrings {
     val taskCompleteNotifications: String
     val taskCompleted: String
     val historyUnavailable: String
+    val syncHistory: String
+    val syncedNoNew: String
     val emptyTasks: String
     val notLoggedInHint: String
     val loginNow: String
@@ -98,6 +100,21 @@ interface LocalizedStrings {
     val pointsLeft: String
     val todayRequests: String
     val signInToView: String
+    val appSettings: String
+    val displayZoom: String
+    val displaySize: String
+    val disableSwipeBack: String
+    // 对话流折叠（三套折叠逻辑的设置入口）
+    val conversationFlow: String
+    val foldMode: String
+    val foldWhole: String
+    val foldBody: String
+    val collapseSteps: String
+    val showThoughts: String
+    val flatList: String
+    val historyTurns: String
+    val historyTurnsAll: String
+    val showEarlier: String
     val theme: String
     val language: String
     val fontSize: String
@@ -187,6 +204,8 @@ private object ZhStrings : LocalizedStrings {
     override val taskCompleteNotifications = "任务完成通知"
     override val taskCompleted = "任务已完成"
     override val historyUnavailable = "会话暂未同步，正在重连"
+    override val syncHistory = "同步对话"
+    override val syncedNoNew = "已检查，没有新消息"
     override val notLoggedInHint = "登录后即可下发云端任务"
     override val loginNow = "立即登录"
     override val statusThinking = "思考中"
@@ -258,6 +277,20 @@ private object ZhStrings : LocalizedStrings {
     override val pointsLeft = "剩余"
     override val todayRequests = "今日请求"
     override val signInToView = "登录后查看"
+    override val appSettings = "应用设置"
+    override val displayZoom = "显示与缩放"
+    override val displaySize = "显示大小"
+    override val disableSwipeBack = "禁用手势返回"
+    override val conversationFlow = "对话流"
+    override val foldMode = "折叠方式"
+    override val foldWhole = "整轮折叠"
+    override val foldBody = "只折思考与工具"
+    override val collapseSteps = "折叠中间步骤"
+    override val showThoughts = "展开思考过程"
+    override val flatList = "滚动容器平铺"
+    override val historyTurns = "一次渲染多少轮"
+    override val historyTurnsAll = "全部"
+    override val showEarlier = "显示更早的消息"
     override val theme = "主题"
     override val language = "语言"
     override val fontSize = "字体大小"
@@ -345,6 +378,8 @@ private object EnStrings : LocalizedStrings {
     override val taskCompleteNotifications = "Task completion notifications"
     override val taskCompleted = "Task completed"
     override val historyUnavailable = "Chat not synced. Reconnecting…"
+    override val syncHistory = "Sync conversation"
+    override val syncedNoNew = "Checked, no new messages"
     override val notLoggedInHint = "Sign in to dispatch cloud tasks"
     override val loginNow = "Sign in"
     override val statusThinking = "Thinking"
@@ -416,6 +451,20 @@ private object EnStrings : LocalizedStrings {
     override val pointsLeft = "Left"
     override val todayRequests = "Today"
     override val signInToView = "Sign in to view"
+    override val appSettings = "App settings"
+    override val displayZoom = "Display & zoom"
+    override val displaySize = "Display size"
+    override val disableSwipeBack = "Disable swipe back"
+    override val conversationFlow = "Conversation flow"
+    override val foldMode = "Fold mode"
+    override val foldWhole = "Fold whole turn"
+    override val foldBody = "Fold thoughts & tools"
+    override val collapseSteps = "Collapse intermediate steps"
+    override val showThoughts = "Expand thoughts"
+    override val flatList = "Flat scroll container"
+    override val historyTurns = "Turns rendered at once"
+    override val historyTurnsAll = "All"
+    override val showEarlier = "Show earlier messages"
     override val theme = "Theme"
     override val language = "Language"
     override val fontSize = "Font size"

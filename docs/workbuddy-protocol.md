@@ -110,3 +110,78 @@ cloud transfer was performed, so the exact cause of a particular account's 404
 and sandbox expiration behavior still require device verification. WOA-specific
 gateway rewriting/header logic also appears in the APK (`0xdfd3b0`, `0x2312eb8`);
 that separate enterprise gateway flow has not been implemented here.
+
+## Cold-start history: direct JSONL snapshot + session/resume (2026-12-03)
+
+Re-inspected the public Web client, asset `15f0940236de16e16f4e473463623aa25e3da368`
+(`main-CwOcVy9X.js`). Finding: the official client does **not** replay full chat
+history through ACP `session/load` on a cold start. It separates history from the
+live session into two independent channels:
+
+- **History** comes from a CA2 (netdrive) JSONL snapshot downloaded over plain REST:
+  - `POST /v2/as/netdrive/cloudagent-config/download`
+    body `{file_name, runtime_id, project_id?}` →
+    `{code, data:{code, data:{download_url}}}` (the `h5i()` unwrap);
+  - `GET download_url` → newline-delimited JSON;
+  - each line is `{message: <ACP frame>}` (or a bare frame) with a `method`;
+    frames are the same `session/update` events the ACP SSE stream carries,
+    replayed through the same reducer with a `replayingHistory` flag.
+  - Two snapshot kinds: `{conversationId}_last_round.jsonl` (latest turn only,
+    fast first paint) and `{conversationId}.jsonl` (full history). The client
+    loads `last_round` first, then silently calls `tryUpgradeToFull()`.
+    `runtime_id` is `runtimeId ?? conversationId`.
+  - `HistoryLoader.scanDirectHistory()` additionally supports cursor/limit paging
+    (`{cursor, limit, snapshotVersion, appendOnlyScan}`) for very long histories.
+- **Live session** is attached afterwards with ACP `session/resume`
+  (`{sessionId, cwd, mcpServers}`), which does **not** replay history. The client
+  probes `supportsSessionResume()` and falls back to `session/load` when the
+  server/connection does not support resume.
+
+Wearbuddy's cold-start path now mirrors this: `downloadHistorySnapshot()` fetches
+and reduces the JSONL, `AcpEvents.seedFromJsonl()` seeds the reducer, and
+`initializeWithResume()` binds via `session/resume` with an automatic
+`session/load` fallback. Any failure in the direct-download path falls back to
+the traditional replay, so behavior does not regress. The reducer is shared
+between JSONL replay and the live stream, matching the official projection.
+
+No authenticated account was available for end-to-end verification; the exact
+`runtime_id` semantics and resume support still require a real device/account.
+
+### Cold-start downgrade root cause (2026-12-03, device diagnostic log)
+
+A real-device sync diagnostic log showed cold start always falling back to full
+`session/load` replay: the CA2 download returned business error `file not found`.
+Re-inspecting `main-CwOcVy9X.js` `downloadSnapshot()` gave the exact parameter
+construction:
+
+```js
+const n = options.sessionId ?? options.conversationId;   // file-name prefix
+const r = options.runtimeId ?? n;                        // runtime_id
+const body = {
+  file_name: lastRound ? `${n}_last_round.jsonl` : `${n}.jsonl`,
+  runtime_id: r,
+};
+if (options.projectId) body.project_id = options.projectId;
+```
+
+And the conversation object supplies these independent fields:
+
+```js
+runtimeId: e.runtime_id || e.runtimeId;   // top level of conversation object
+sessionId: e.session_id || e.sessionId;
+projectId: e.project_id || e.projectId || e.manifest?.projectId;
+```
+
+The old Wearbuddy code used the console `conversationId` for **both** the file
+name and `runtime_id`, and never parsed `session_id`/`runtime_id`/`project_id`.
+Because the ACP session id and the console conversation id can differ, the
+server could not find `${conversationId}.jsonl` and returned `file not found`,
+forcing the replay fallback.
+
+Fix: parse `session_id`, `runtime_id`, and `project_id` from the conversation
+detail (`RemoteConversation` / `Session`), then try `(fileId, runtimeId)` id
+combinations in official priority order (`sessionId` as file prefix, `runtimeId`
+as runtime id), with `conversationId` as the last resort. Any hit stops the
+search; only all-miss falls back to `session/load`. Every attempt is written to
+`sync-diagnostics.log` (viewable from About → Copy sync diagnostics).
+

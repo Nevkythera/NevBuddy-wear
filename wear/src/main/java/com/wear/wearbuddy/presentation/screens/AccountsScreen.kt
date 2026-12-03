@@ -8,24 +8,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.*
 import androidx.wear.compose.material3.*
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
+import com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator
+import com.wear.wearbuddy.presentation.components.SquareEdgeButton
 import com.wear.wearbuddy.presentation.plus
 import com.wear.wearbuddy.vm.AppViewModel
 
 @Composable
 fun AccountsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val state by actions.ui.collectAsState()
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
     val accounts = actions.savedAccounts()
     val zh = state.language == "zh"
     ScreenScaffold(scrollState = listState, modifier = modifier,
+        scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         edgeButton = {
-            EdgeButton(onClick = actions::addAccount) {
+            SquareEdgeButton(onClick = actions::addAccount) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
                 Text(if (zh) "添加账号" else "Add account")
             }
         }) { padding ->
-        TransformingLazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
+        ShapeAwareScalingLazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
             contentPadding = padding + PaddingValues(horizontal = 12.dp, vertical = 28.dp)) {
             item { ListHeader { Text(if (zh) "账号管理" else "Accounts") } }
             items(accounts, key = { it.profileId }) { account ->

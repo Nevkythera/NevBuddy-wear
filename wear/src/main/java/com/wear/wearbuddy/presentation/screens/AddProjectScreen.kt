@@ -16,8 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Icon
@@ -25,7 +25,6 @@ import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListSubHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import com.wear.wearbuddy.presentation.FieldInput
 import com.wear.wearbuddy.presentation.LocalStrings
@@ -40,13 +39,14 @@ fun AddProjectScreen(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
     var name by remember { mutableStateOf("") }
     var command by remember { mutableStateOf("") }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
-        TransformingLazyColumn(
+    ScreenScaffold(scrollState = listState, modifier = modifier,
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
+        ShapeAwareScalingLazyColumn(
             state = listState,
             contentPadding = padding + PaddingValues(
                 start = 14.dp,
@@ -60,7 +60,6 @@ fun AddProjectScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
-                    transformation = null
                 ) {
                     Text(s.addProjectTitle)
                 }
@@ -70,7 +69,6 @@ fun AddProjectScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
-                    transformation = null,
                     label = { Text(s.projectName) }
                 )
             }
@@ -90,7 +88,6 @@ fun AddProjectScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
-                    transformation = null,
                     label = { Text(s.projectCommand) }
                 )
             }
@@ -119,7 +116,6 @@ fun AddProjectScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
-                    transformation = null
                 ) {
                     Icon(
                         Icons.Rounded.Add,

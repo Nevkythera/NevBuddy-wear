@@ -1,11 +1,6 @@
 package com.wear.wearbuddy.presentation.pages
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,27 +9,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.SwitchButton
-import com.wear.wearbuddy.presentation.theme.colorSchemeOf
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.SmartToy
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -46,15 +34,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
@@ -69,13 +53,10 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.LinearProgressIndicator
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
-import com.wear.wearbuddy.data.CloudSettings
 import com.wear.wearbuddy.presentation.LocalStrings
 import com.wear.wearbuddy.presentation.SectionCard
 import com.wear.wearbuddy.presentation.SettingRow
-import com.wear.wearbuddy.presentation.TaskNotifications
 import com.wear.wearbuddy.presentation.formatPoints
 import com.wear.wearbuddy.presentation.maskPhone
 import com.wear.wearbuddy.presentation.rememberClickHaptic
@@ -98,15 +79,13 @@ fun SettingsPage(
 @Composable
 internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Modifier = Modifier, onCheckUpdate: () -> Unit = {}) {
     val s = LocalStrings.current
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
-    val context = LocalContext.current
-    val notifications = remember(context) { TaskNotifications(context) }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var dialog by remember { mutableStateOf<String?>(null) }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp)) { padding ->
-        TransformingLazyColumn(
+    ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp),
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
+        ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -117,7 +96,6 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
-                    transformation = null
                 ) {
                     Text(s.tabSettings)
                 }
@@ -127,7 +105,6 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
             if (!state.loggedIn) {
                 item {
                     LoginCard(
-                        transformation = null,
                         modifier = Modifier
                             .fillMaxWidth()
                             ,
@@ -143,7 +120,6 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                     ProfileCard(
                         onClick = actions::openAccounts,
                         state = state,
-                        transformation = null,
                         modifier = Modifier
                             .fillMaxWidth()
                             
@@ -155,7 +131,6 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                     PlanCard(
                         onClick = actions::openAccounts,
                         state = state,
-                        transformation = null,
                         modifier = Modifier
                             .fillMaxWidth()
                             
@@ -165,26 +140,13 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                 item {
                     PointsCard(
                         state = state,
-                        transformation = null,
                         modifier = Modifier
                             .fillMaxWidth()
                             
                     )
                 }
-                // 每个偏好是独立圆弧行，避免一个大容器包住全部设置。
-                item { SettingRow(s.theme, { dialog = "theme" }, icon = Icons.Rounded.Palette, value = themeName(state.themeColor)) }
-                item { SettingRow(s.language, { dialog = "language" }, icon = Icons.Rounded.Language,
-                    value = if (state.language == CloudSettings.LANG_EN) s.langEn else s.langZh) }
-                item { SettingRow(s.fontSize, { dialog = "font" }, icon = Icons.Rounded.FontDownload, value = fontName(state.fontScale)) }
-                item {
-                    SettingRow(s.taskCompleteNotifications, {
-                        notifications.createChannel(state.language)
-                        if (notifications.shouldRequestPermission()) {
-                            notifications.markRequested()
-                            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else notifications.openSettings()
-                    }, icon = Icons.Rounded.Notifications)
-                }
+                // 主题、语言、字体、任务完成通知、存储空间统一收纳到「应用设置」页。
+                item { SettingRow(s.appSettings, { actions.openAppSettings() }, icon = Icons.Rounded.Build) }
                 item {
                     SwitchButton(
                         checked = state.ttsEnabled,
@@ -210,7 +172,6 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                     value = state.checkin?.takeIf { it.active }?.let { info ->
                         if (info.todayCheckedIn) s.checkinTodayDone else s.checkinTodayTodo
                     }) }
-                item { SettingRow(s.storageSetting, { actions.openStorage() }, icon = Icons.Rounded.Storage) }
                 item {
                     Button(
                         onClick = actions::openCloudTools,
@@ -224,7 +185,6 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                     PlaceholderCard(
                         title = s.memoryBank,
                         icon = Icons.Rounded.Memory,
-                        transformation = null,
                         modifier = Modifier
                             .fillMaxWidth()
                             ,
@@ -257,7 +217,6 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                         modifier = Modifier
                             .fillMaxWidth()
                             ,
-                        transformation = null
                     ) {
                         Icon(
                             Icons.Rounded.Logout,
@@ -275,49 +234,6 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
     }
 
     when (dialog) {
-        "theme" -> OptionDialog(
-            title = s.theme,
-            options = listOf(
-                s.themeBlue to CloudSettings.THEME_BLUE,
-                s.themeGreen to CloudSettings.THEME_GREEN,
-                s.themePurple to CloudSettings.THEME_PURPLE,
-                s.themeAmber to CloudSettings.THEME_AMBER
-            ),
-            current = state.themeColor,
-            showColors = true,
-            onPick = {
-                actions.setThemeColor(it)
-                dialog = null
-            },
-            onDismiss = { dialog = null }
-        )
-
-        "language" -> OptionDialog(
-            title = s.language,
-            options = listOf(s.langZh to CloudSettings.LANG_ZH, s.langEn to CloudSettings.LANG_EN),
-            current = state.language,
-            onPick = {
-                actions.setLanguage(it)
-                dialog = null
-            },
-            onDismiss = { dialog = null }
-        )
-
-        "font" -> OptionDialog(
-            title = s.fontSize,
-            options = listOf(
-                s.fontSmall to CloudSettings.FONT_SMALL,
-                s.fontStandard to CloudSettings.FONT_STANDARD,
-                s.fontLarge to CloudSettings.FONT_LARGE
-            ),
-            current = state.fontScale,
-            onPick = {
-                actions.setFontScale(it)
-                dialog = null
-            },
-            onDismiss = { dialog = null }
-        )
-
         "unsupported" -> AlertDialog(
             visible = true,
             onDismissRequest = { dialog = null },
@@ -331,31 +247,9 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
 
 private val ButtonDefaultsIconSize = 20.dp
 
-@Composable
-private fun themeName(color: String): String {
-    val s = LocalStrings.current
-    return when (color) {
-        CloudSettings.THEME_GREEN -> s.themeGreen
-        CloudSettings.THEME_PURPLE -> s.themePurple
-        CloudSettings.THEME_AMBER -> s.themeAmber
-        else -> s.themeBlue
-    }
-}
-
-@Composable
-private fun fontName(scale: String): String {
-    val s = LocalStrings.current
-    return when (scale) {
-        CloudSettings.FONT_SMALL -> s.fontSmall
-        CloudSettings.FONT_LARGE -> s.fontLarge
-        else -> s.fontStandard
-    }
-}
-
 /** 未登录时的引导卡片。 */
 @Composable
 private fun LoginCard(
-    transformation: SurfaceTransformation?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -363,7 +257,6 @@ private fun LoginCard(
     Card(
         onClick = onClick,
         modifier = modifier,
-        transformation = transformation,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     ) {
@@ -389,14 +282,12 @@ private fun LoginCard(
 private fun ProfileCard(
     onClick: () -> Unit,
     state: UiState,
-    transformation: SurfaceTransformation?,
     modifier: Modifier = Modifier
 ) {
     val initial = state.nickname.take(1).ifBlank { state.phone.takeLast(1).ifBlank { "W" } }
     Card(
         onClick = onClick,
         modifier = modifier,
-        transformation = transformation,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Row(
@@ -433,12 +324,11 @@ private fun ProfileCard(
 private fun PlanCard(
     onClick: () -> Unit,
     state: UiState,
-    transformation: SurfaceTransformation?,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
     val pack = state.usage?.packs?.firstOrNull()
-    SectionCard(title = s.planTitle, modifier = modifier, transformation = transformation, onClick = onClick) {
+    SectionCard(title = s.planTitle, modifier = modifier, onClick = onClick) {
         if (state.usageLoading && state.usage == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -473,12 +363,11 @@ private fun PlanCard(
 @Composable
 private fun PointsCard(
     state: UiState,
-    transformation: SurfaceTransformation?,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
     val usage = state.usage
-    SectionCard(title = s.pointsTitle, modifier = modifier, transformation = transformation, shape = RoundedCornerShape(16.dp)) {
+    SectionCard(title = s.pointsTitle, modifier = modifier, shape = RoundedCornerShape(16.dp)) {
         when {
             usage != null -> {
                 Row(verticalAlignment = Alignment.Bottom) {
@@ -518,7 +407,6 @@ private fun PointsCard(
 private fun PlaceholderCard(
     title: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    transformation: SurfaceTransformation?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -526,7 +414,6 @@ private fun PlaceholderCard(
     FilledTonalButton(
         onClick = onClick,
         modifier = modifier,
-        transformation = transformation
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -548,34 +435,4 @@ private fun PlaceholderCard(
             }
         }
     }
-}
-
-/** 选项对话框（主题 / 语言 / 字体大小）。 */
-@Composable
-private fun OptionDialog(
-    title: String,
-    options: List<Pair<String, String>>,
-    current: String,
-    showColors: Boolean = false,
-    onPick: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        visible = true,
-        onDismissRequest = onDismiss,
-        title = { Text(title, textAlign = TextAlign.Center) },
-        content = {
-            items(options, key = { it.second }) { (label, value) ->
-                RadioButton(
-                    selected = value == current,
-                    onSelect = { onPick(value) },
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = if (showColors) {
-                        { Box(Modifier.size(22.dp).clip(CircleShape).background(colorSchemeOf(value).primary)) }
-                    } else null,
-                    label = { Text(label, maxLines = 2) }
-                )
-            }
-        }
-    )
 }

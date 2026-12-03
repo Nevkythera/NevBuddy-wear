@@ -42,7 +42,9 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         val sandboxId: String? = null,
         /** 沙箱数据网关，附件要 POST 到这里的 `/files` 才能被 agent 读到。 */
         val dataEndpoint: String? = null,
-        val sessionId: String = conversationId
+        val sessionId: String = conversationId,
+        /** 云盘历史快照定位用的 runtime_id（官方：会话对象的 runtime_id/runtimeId）。 */
+        val runtimeId: String? = null
     )
 
     data class RemoteConversation(
@@ -52,7 +54,13 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         val session: Session? = null,
         val model: String? = null,
         val artifacts: List<Artifact> = emptyList(),
-        val ask: AskQuestion? = null
+        val ask: AskQuestion? = null,
+        /** 云盘历史文件名用的 session_id（官方：会话对象的 session_id/sessionId）。 */
+        val sessionId: String? = null,
+        /** 云盘历史快照 runtime_id（官方：会话对象的 runtime_id/runtimeId）。 */
+        val runtimeId: String? = null,
+        /** 云盘历史下载可选 project_id（官方：会话对象的 project_id/projectId）。 */
+        val projectId: String? = null
     )
 
     // ---------- 登录态 ----------
@@ -156,7 +164,30 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
     /** 查会话详情（轮询用）。 */
     fun getConversation(id: String): RemoteConversation? {
         val data = callEnvelope("GET", "/console/as/conversations/${enc(id)}", null) ?: return null
-        return parseConversation(data, data.toString())
+        val parsed = parseConversation(data, data.toString())
+        // 诊断：详情接口到底有没有返回云盘历史定位字段（与 list 接口对比）。
+        SyncDiagnostics.log(
+            "snapshot",
+            "会话详情字段 conv=$id session_id=${data.optString("session_id")} sessionId=${data.optString("sessionId")} " +
+                "runtime_id=${data.optString("runtime_id")} runtimeId=${data.optString("runtimeId")} " +
+                "project_id=${data.optString("project_id")} keys=${data.keys().asSequence().toList()}"
+        )
+        return parsed
+    }
+
+    /**
+     * 从会话列表接口拿权威的 sessionId/runtimeId/projectId。
+     * 官方 Web 端构造云盘历史文件名用的是 list item 的 `session_id`（经 e$e/$Ei 解析），
+     * 与 console conversationId 可能不同；详情接口 `GET /conversations/{id}` 往往不带这些字段。
+     */
+    fun listIdentity(id: String): Triple<String?, String?, String?>? {
+        val remote = runCatching { listConversations(size = 50) }.getOrNull() ?: return null
+        val item = remote.firstOrNull { it.id == id } ?: return null
+        SyncDiagnostics.log(
+            "snapshot",
+            "会话列表字段 conv=$id sessionId=${item.sessionId} runtimeId=${item.runtimeId} projectId=${item.projectId}"
+        )
+        return Triple(item.sessionId, item.runtimeId, item.projectId)
     }
 
     /** 会话列表（云上模式）。 */
@@ -298,7 +329,140 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
     /** History replay shares the prompt connection, so live updates cannot be stolen by a second reader. */
     fun loadHistory(id: String): List<ChatMessage> = linkOf(id).snapshot().messages
 
+    /** 云盘直下历史快照的结果。 */
+    internal data class HistorySnapshot(
+        val messages: List<ChatMessage>,
+        val turns: Int,
+        val lastRound: Boolean,
+        val bytes: Int,
+        /** 原始 ACP 帧：用于给 session/resume 连接的 reducer 播种历史基线。 */
+        val frames: List<JSONObject>,
+    )
+
+    /**
+     * CA2 云盘直下历史（官方 Web 端同款，冷启动秒开头像）：
+     * POST `/v2/as/netdrive/cloudagent-config/download` 取签名 URL，GET 下载 JSONL，
+     * 每行是一个 ACP `session/update` 帧，喂给 [AcpEvents] 归约成消息。
+     *
+     * - [lastRound]=true → `{fileId}_last_round.jsonl`（只有最近一轮，最快，用于异步首帧）；
+     * - [lastRound]=false → `{fileId}.jsonl`（全量历史，静默补齐）。
+     *
+     * 官方 downloadSnapshot 用 `sessionId ?? conversationId` 作文件名前缀、`runtimeId ?? sessionId`
+     * 作 runtime_id；这三个 id 都可能与 console conversationId 不同。传错会直接 `file not found`
+     * 而降级全量回放——冷启动慢的根因就在这里。
+     *
+     * 这条通道不建 ACP 连接、不触发 session/load 回放；随后用 session/resume 绑定活会话
+     * 即可接上实时流。任何一步失败都抛异常，由调用方回退到传统 session/load 路径。
+     */
+    internal fun downloadHistorySnapshot(
+        id: String,
+        fileId: String,
+        runtimeId: String,
+        projectId: String? = null,
+        lastRound: Boolean,
+    ): HistorySnapshot {
+        val fileName = if (lastRound) "${fileId}_last_round.jsonl" else "${fileId}.jsonl"
+        val kind = if (lastRound) "last_round" else "full"
+        val rid = runtimeId.ifBlank { fileId }
+        SyncDiagnostics.log("snapshot", "请求开始 conv=$id kind=$kind file=$fileName fileId=$fileId runtime_id=$rid project_id=$projectId")
+        val body = JSONObject()
+            .put("file_name", fileName)
+            .put("runtime_id", rid)
+        projectId?.takeIf { it.isNotBlank() }?.let { body.put("project_id", it) }
+        val root = try {
+            featureResponse(
+                "POST", "/v2/as/netdrive/cloudagent-config/download", body, renewOnUnauthorized = true
+            )
+        } catch (t: Throwable) {
+            SyncDiagnostics.log("snapshot", "降级: download 接口异常 ${t::class.java.simpleName}: ${t.message}")
+            throw t
+        } ?: run {
+            SyncDiagnostics.log("snapshot", "降级: download 接口返回空")
+            throw IOException("云盘历史下载接口无响应")
+        }
+        // h5i() 解包：{code, data:{code, data:{download_url}}} —— 兼容嵌套一层/两层。
+        val level1 = root.optJSONObject("data") ?: root
+        val payload = level1.optJSONObject("data") ?: level1
+        val url = payload.optString("download_url").ifBlank { payload.optString("downloadUrl") }
+        if (url.isBlank()) {
+            SyncDiagnostics.log(
+                "snapshot",
+                "降级: 响应无 download_url code=${payload.opt("code")} keys=${payload.keys().asSequence().toList()} root=${root.keys().asSequence().toList()}"
+            )
+            throw IOException("云盘历史下载响应缺少 download_url")
+        }
+        SyncDiagnostics.log("snapshot", "download_url 已获取 host=${runCatching { URL(normalizeLink(url)).host }.getOrDefault("?")}")
+
+        val jsonl = try {
+            fetchSignedText(url)
+        } catch (t: Throwable) {
+            SyncDiagnostics.log("snapshot", "降级: 签名URL下载失败 ${t::class.java.simpleName}: ${t.message}")
+            throw t
+        }
+        val parsed = parseHistoryJsonl(jsonl)
+        // 官方：文本非空却一条有效帧都没有 → 判为损坏，交由调用方回退。
+        if (parsed.isEmpty && jsonl.isNotBlank()) {
+            SyncDiagnostics.log("snapshot", "降级: JSONL 无有效帧 bytes=${jsonl.length} malformed=${parsed.malformed}")
+            throw IOException("云盘历史 JSONL 无有效帧")
+        }
+
+        val reducer = AcpEvents(id, id)
+        reducer.seedFromJsonl(parsed.frames)
+        val snap = reducer.snapshot()
+        SyncDiagnostics.log(
+            "snapshot",
+            "成功 kind=$kind bytes=${jsonl.length} frames=${parsed.frames.size} " +
+                "malformed=${parsed.malformed} messages=${snap.messages.size} turns=${reducer.turnCount()}"
+        )
+        return HistorySnapshot(snap.messages, reducer.turnCount(), lastRound, jsonl.length, parsed.frames)
+    }
+
+    /** GET 签名下载 URL（无需 cookie）；走独立连接，读超时给到 [TRANSFER_TIMEOUT]。 */
+    private fun fetchSignedText(url: String): String {
+        val conn = (URL(normalizeLink(url)).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            connectTimeout = CONNECT_TIMEOUT
+            readTimeout = TRANSFER_TIMEOUT
+            setRequestProperty("User-Agent", settings.userAgent)
+            setRequestProperty("Accept", "*/*")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IOException("云盘历史下载 HTTP $code")
+            return conn.inputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: throw IOException("云盘历史下载空响应")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * 强制重建连接并重新回放历史（下拉刷新用）。
+     *
+     * 旧连接可能已经僵死、reducer 里没有云端新产生的消息；先关掉再建，
+     * [linkOf] 会在 initialize 阶段发 session/load 并等待回放完成，返回的快照即云端最新。
+     * 回放期间 replaying=true，publish() 不会推送中间态，不会打断当前界面。
+     */
+    internal fun reloadHistory(id: String): AcpSnapshot {
+        links.remove(id)?.close()
+        return linkOf(id).snapshot()
+    }
+
     internal var onStreamChanged: ((String, AcpSnapshot) -> Unit)? = null
+
+    /**
+     * 回放达到用户设置轮数时的提前发布回调：携带当时的部分快照，供 UI 提前显示并熄灭动画。
+     * 与 [onStreamChanged] 分开，避免 repo 的「整份替换 task.messages」在回放未完成时被误触发。
+     */
+    internal var onEarlyPublish: ((String, AcpSnapshot) -> Unit)? = null
+
+    /**
+     * 历史回放进度回调（对齐 CloudBuddy AcpConnection.onReplayProgress）。
+     * 回放期每 [REPLAY_PROGRESS_INTERVAL_MS] 上报「已收到多少条」，不推消息内容；
+     * 每 300ms 只更新一行数字，不触发消息列表重建。
+     */
+    internal var onReplayProgress: ((String, Int, Int) -> Unit)? = null
 
     internal fun streamSnapshot(id: String): AcpSnapshot? = links[id]?.takeIf { it.alive }?.snapshot()
 
@@ -892,8 +1056,44 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         private val events = AcpEvents(session.sessionId, session.conversationId)
         private val pending = java.util.concurrent.ConcurrentHashMap<Int, PendingRpc>()
         @Volatile private var replaying = true
+        @Volatile private var lastReplayProgressAt = 0L
+        /** 提前发布阈值已达标标志（每位会话连接只提前发布一次）。 */
+        @Volatile private var earlyPublished = false
 
         internal fun snapshot(): AcpSnapshot = events.snapshot()
+
+        /**
+         * 回放期提前发布：当已收对话轮数达到用户设置的渲染轮数（historyTurns，>0）时，
+         * 绕过 replaying 闸门把当前快照推给 UI 一次，让界面尽早显示这批消息、动画得以熄灭；
+         * 之后的回放继续静默累积，待 session/load 完成再按正常闸门发布完整快照。
+         * 0 或负数表示禁用（等全量回放完成再发布）。
+         */
+        private fun maybeEarlyPublish() {
+            if (!replaying || earlyPublished) return
+            val threshold = settings.historyTurns
+            if (threshold <= 0) return
+            if (events.turnCount() < threshold) return
+            earlyPublished = true
+            val snap = events.snapshot()
+            SyncDiagnostics.log(
+                "acp",
+                "提前发布 conv=${session.conversationId} turns=${events.turnCount()} " +
+                    "threshold=$threshold msgs=${snap.messages.size} → 熄灭加载动画"
+            )
+            onEarlyPublish?.invoke(session.conversationId, snap)
+        }
+
+        /**
+         * 回放期进度上报：每 [REPLAY_PROGRESS_INTERVAL_MS] 报一次「已收到 N 条」，
+         * 只更新数字、不推消息内容（与 CloudBuddy publishReplayProgress 同构）。
+         */
+        private fun reportReplayProgress() {
+            if (!replaying) return
+            val now = System.currentTimeMillis()
+            if (now - lastReplayProgressAt < REPLAY_PROGRESS_INTERVAL_MS) return
+            lastReplayProgressAt = now
+            onReplayProgress?.invoke(session.conversationId, events.messageCount(), events.turnCount())
+        }
 
         internal fun beginTurn(text: String) {
             events.beginTurn(text)
@@ -907,18 +1107,47 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         }
 
         internal fun receive(data: String) {
-            val root = runCatching { JSONObject(data) }.getOrNull() ?: return
+            val envelope = runCatching { JSONObject(data) }.getOrNull() ?: return
+            // 官方 CA2 通道把 ACP 帧包在 {message: <frame>} 里（历史 JSONL 每轮即此格式）。
+            // session/resume 的 SSE 响应也可能沿用该包装：若不解包，pending[id] 永远匹配不到，
+            // resume 会一直等满超时 → 被误判为「不支持」→ 降级回 session/load 全量回放。
+            // 这里只在 message 内容确实是 RPC 帧（带 id/method）时解包，裸帧保持原样，绝不误伤。
+            val root = envelope.optJSONObject("message")
+                ?.takeIf { it.has("id") || it.has("method") }
+                ?: envelope
             val id = root.optInt("id", -1)
             if (!root.has("method")) {
                 val request = pending[id] ?: return
                 request.response = root
                 if (request.method == ACP_PROMPT) events.finishTurn(root.optJSONObject("result"), root.optJSONObject("error"))
-                if (request.method == ACP_LOAD && !root.has("error")) replaying = false
+                if (request.method == ACP_LOAD) {
+                    val hasError = root.has("error")
+                    SyncDiagnostics.log(
+                        "acp",
+                        "session/load 响应到达 conv=${session.conversationId} hasError=$hasError " +
+                            "msgs=${events.messageCount()} 旧replaying=$replaying " +
+                            "err=${root.optJSONObject("error")?.optString("message")?.take(120)}"
+                    )
+                    // 回放闸门必须关闭，否则 publish 的 !replaying 判定会让后续 SSE 推来的
+                    // 最新一轮永远上不了屏（「能拉到旧轮、缺最新轮」的根因）。
+                    // 带 error 也要关——错误由 rpc 的 response 检查负责抛出，这里只管闸门。
+                    replaying = false
+                    SyncDiagnostics.log("acp", "回放闸门关闭 conv=${session.conversationId} → publish 最新快照")
+                }
                 publish()
                 request.done.countDown()
             } else if (root.has("id")) {
                 acceptServerRequest(root)
-            } else if (events.accept(root, replaying)) publish()
+            } else if (events.accept(root, replaying)) {
+                // 回放期只报「已收到 N 条」，不推中间态；publish() 内部已有 replaying 闸门。
+                if (replaying) {
+                    reportReplayProgress()
+                    // 达到用户设置的轮数就提前发布一次，让界面先显示这批消息、动画熄灭，
+                    // 而非死等全量回放完成。后续回放继续静默累积。
+                    maybeEarlyPublish()
+                }
+                publish()
+            }
             lastUsedAt = System.currentTimeMillis()
         }
 
@@ -961,11 +1190,135 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             publish()
         }
 
+        /**
+         * 发 initialize 并返回完整响应，供解析 capabilities。
+         * 官方靠 `capabilities.sessionCapabilities.resume` 是否出现判断服务端支持 session/resume，
+         * 而不是盲发一个 resume 赌响应——我们过去盲发导致 resume 从未真正走通。
+         */
+        private fun initializeCore(): JSONObject? {
+            SyncDiagnostics.log("acp", "initialize conv=${session.conversationId} mcpServers=[] (requestMcp=false)")
+            val params = JSONObject().put("protocolVersion", 1).put("clientCapabilities", JSONObject()
+                .put("fs", JSONObject().put("readTextFile", false).put("writeTextFile", false)))
+            val id = requestSeq.incrementAndGet()
+            val request = PendingRpc("initialize")
+            pending[id] = request
+            return try {
+                postRpc(url, bearer, connectionId, sessionToken, "initialize", params, READ_TIMEOUT, id, ::receive)
+                if (!request.done.await(READ_TIMEOUT.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    SyncDiagnostics.log("acp", "initialize 超时 conv=${session.conversationId}")
+                    null
+                } else {
+                    val resp = request.response
+                    SyncDiagnostics.log("acp", "initialize 响应 conv=${session.conversationId} resp=${resp?.toString()?.take(800)}")
+                    resp
+                }
+            } catch (t: Throwable) {
+                SyncDiagnostics.log("acp", "initialize 异常 conv=${session.conversationId} ${t::class.java.simpleName}: ${t.message}")
+                null
+            } finally {
+                pending.remove(id)
+            }
+        }
+
+        /** 官方：capabilities.sessionCapabilities.resume 字段存在即视为支持 resume。 */
+        private fun resumeAdvertised(resp: JSONObject?): Boolean {
+            val result = resp?.optJSONObject("result") ?: resp ?: return false
+            val caps = result.optJSONObject("capabilities") ?: return false
+            val sc = caps.optJSONObject("sessionCapabilities")
+            val advertised = sc != null && (sc.has("resume") || sc.optBoolean("resume"))
+            SyncDiagnostics.log("resume", "capabilities conv=${session.conversationId} resume=$advertised sessionCapabilities=${sc?.toString()?.take(400)}")
+            return advertised
+        }
+
         internal fun initialize(session: Session) {
-            rpc("initialize", JSONObject().put("protocolVersion", 1).put("clientCapabilities", JSONObject()
-                .put("fs", JSONObject().put("readTextFile", false).put("writeTextFile", false))))
-            rpc(ACP_LOAD, JSONObject().put("sessionId", session.sessionId)
-                .put("cwd", session.cwd ?: "/workspace").put("mcpServers", JSONArray()))
+            initializeCore()
+            loadHistory(session)
+        }
+
+        /** session/load：完整回放历史（传统路径 / resume 失败时的回退）。 */
+        private fun loadHistory(session: Session) {
+            // session/load 要等整段历史回放完才回响应，长会话远不止 15s。用独立的长超时，
+            // 且「超时不等于失败」：超时只说明历史可能没放完，连接本身仍可用。若判成失败
+            // 就会 close()+重试，长会话重试 3 次全超时 → 全量同步失败（对齐 CloudBuddy）。
+            SyncDiagnostics.log("acp", "session/load 开始 conv=${session.conversationId} timeout=${LOAD_TIMEOUT} (完整回放)")
+            try {
+                rpc(ACP_LOAD, JSONObject().put("sessionId", session.sessionId)
+                    .put("cwd", session.cwd ?: "/workspace").put("mcpServers", JSONArray()),
+                    timeoutMs = LOAD_TIMEOUT, timeoutIsFailure = false)
+                SyncDiagnostics.log("acp", "session/load 完成 conv=${session.conversationId}")
+            } catch (t: Throwable) {
+                SyncDiagnostics.log("acp", "session/load 异常 conv=${session.conversationId} ${t::class.java.simpleName}: ${t.message}")
+                throw t
+            }
+        }
+
+        /**
+         * 快速绑定（验证版）：initialize 解析 capabilities，服务端声明支持 resume 时用
+         * session/resume 接上活会话（不回放历史，服务端会推 isSnapshot 最新状态），
+         * 配合本地缓存秒开即可第一时间拿到最新轮次。不声明支持或失败则回退 [loadHistory]。
+         *
+         * @return true 表示走的是 resume 快路径（未回放历史）；false 表示回退了 session/load。
+         */
+        internal fun initializeWithResume(session: Session): Boolean {
+            SyncDiagnostics.log("resume", "绑定开始 conv=${session.conversationId}")
+            val resp = initializeCore()
+            if (!resumeAdvertised(resp)) {
+                SyncDiagnostics.log("resume", "resume 未声明 conv=${session.conversationId} → 回退 session/load 完整回放")
+                loadHistory(session)
+                return false
+            }
+            if (tryResume(session)) {
+                // resume 成功：打开推送闸门。服务端随后推的 isSnapshot 最新态会被 reducer 收下，
+                // 经 onStreamChanged 合并到本地缓存之上——最新轮次第一时间到达。
+                replaying = false
+                publish()
+                SyncDiagnostics.log("resume", "resume 成功 conv=${session.conversationId} → 免全量回放，等最新快照")
+                return true
+            }
+            SyncDiagnostics.log("resume", "resume 握手失败 conv=${session.conversationId} → 回退 session/load 完整回放")
+            loadHistory(session)
+            return false
+        }
+
+        /**
+         * 软失败探测 session/resume：不支持/报错/超时都只返回 false，绝不 close 连接
+         * （失败后还要在同一条连接上回退 session/load）。复用 pending/CountDownLatch 机制，
+         * 但不走 [rpc] 的「失败即 close」语义。等待用短超时 [RESUME_TIMEOUT]，避免服务端
+         * 静默不应答时卡满 90s 才回退——那样用户看到的就是「卡住再全量回放」的降级观感。
+         */
+        private fun tryResume(session: Session): Boolean {
+            val params = JSONObject().put("sessionId", session.sessionId)
+                .put("cwd", session.cwd ?: "/workspace").put("mcpServers", JSONArray())
+            val id = requestSeq.incrementAndGet()
+            val request = PendingRpc(ACP_RESUME)
+            pending[id] = request
+            val started = System.currentTimeMillis()
+            try {
+                postRpc(url, bearer, connectionId, sessionToken, ACP_RESUME, params, RESUME_TIMEOUT, id, ::receive)
+                if (!request.done.await(RESUME_TIMEOUT.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    SyncDiagnostics.log("resume", "resume 超时 conv=${session.conversationId} waited=${System.currentTimeMillis() - started}ms timeout=$RESUME_TIMEOUT")
+                    return false
+                }
+                val response = request.response ?: run {
+                    SyncDiagnostics.log("resume", "resume 空响应 conv=${session.conversationId} waited=${System.currentTimeMillis() - started}ms")
+                    return false
+                }
+                if (response.has("error")) {
+                    SyncDiagnostics.log(
+                        "resume",
+                        "resume 返回 error conv=${session.conversationId} msg=${response.optJSONObject("error")?.optString("message")}"
+                    )
+                    return false
+                }
+                lastUsedAt = System.currentTimeMillis()
+                SyncDiagnostics.log("resume", "resume 握手成功 conv=${session.conversationId} waited=${System.currentTimeMillis() - started}ms")
+                return true
+            } catch (t: Throwable) {
+                SyncDiagnostics.log("resume", "resume 异常 conv=${session.conversationId} ${t::class.java.simpleName}: ${t.message} waited=${System.currentTimeMillis() - started}ms")
+                return false
+            } finally {
+                pending.remove(id)
+            }
         }
 
         @Volatile
@@ -977,7 +1330,18 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
 
         val alive: Boolean get() = !closed
 
-        fun rpc(method: String, params: JSONObject, timeoutMs: Int = READ_TIMEOUT) {
+        /**
+         * @param timeoutIsFailure 超时是否判为失败并关闭连接。session/load 必须传 false——
+         *   历史是边放边到的，响应晚到只说明「可能还有没放完的历史」，连接本身仍可用；
+         *   把超时判失败会 close+重试，长会话重试 3 次全超时 → 全量同步失败（对齐
+         *   CloudBuddy「超时不等于失败」的修复）。
+         */
+        fun rpc(
+            method: String,
+            params: JSONObject,
+            timeoutMs: Int = READ_TIMEOUT,
+            timeoutIsFailure: Boolean = true,
+        ) {
             if (!alive) throw IOException("ACP 连接已关闭")
             if (method == ACP_CANCEL) {
                 postRpc(url, bearer, connectionId, sessionToken, method, params, timeoutMs, null, ::receive)
@@ -989,6 +1353,16 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             try {
                 postRpc(url, bearer, connectionId, sessionToken, method, params, timeoutMs, id, ::receive)
                 if (!request.done.await(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    if (!timeoutIsFailure) {
+                        // 超时但连接仍可用：不 close、不重试，已回放的部分快照作为结果。
+                        // 关闭回放闸门让 publish 能推送，否则界面永久停在回放态。
+                        if (method == ACP_LOAD) {
+                            replaying = false
+                            SyncDiagnostics.log("acp", "session/load 超时收尾 conv=${session.conversationId} 已收 msgs=${events.messageCount()} → publish")
+                            publish()
+                        }
+                        return
+                    }
                     throw java.net.SocketTimeoutException("ACP $method 等待响应超时")
                 }
                 request.response?.optJSONObject("error")?.let {
@@ -996,6 +1370,21 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
                 }
                 if (request.response == null) throw IOException("ACP 连接已断开")
                 lastUsedAt = System.currentTimeMillis()
+            } catch (failure: java.net.SocketTimeoutException) {
+                // postRpc 读流时也可能先抛超时（load 的 SSE 迟迟不来），这里同样按语义分流：
+                // session/load 的超时是非致命的——连接本身仍可用、历史事件还在边放边到，
+                // 绝不 close()，否则 openLoadedAcpLink 会当成 recoverable 重试，长会话三次
+                // 全超时 → 同步失败。只关闭回放闸门让已收到的快照能上屏。
+                if (!timeoutIsFailure) {
+                    if (method == ACP_LOAD) {
+                        replaying = false
+                        SyncDiagnostics.log("acp", "session/load 读流超时收尾 conv=${session.conversationId} 已收 msgs=${events.messageCount()} → publish")
+                        publish()
+                    }
+                    return
+                }
+                close()
+                throw failure
             } catch (failure: IOException) {
                 // The server may have accepted the prompt. Only drop this exact transport.
                 close()
@@ -1045,6 +1434,39 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         return link
     }
 
+    /**
+     * 冷启动建连：initialize 探测 capabilities，支持则 session/resume 直接绑定活会话
+     * （不回放历史），配合本地缓存秒开；不支持则回退 session/load。
+     * 已有活连接则直接复用。
+     *
+     * @return 是否走了 resume 快路径（true=未回放历史）。建连本身失败会抛异常由调用方兜底。
+     */
+    internal fun openForResume(id: String): Boolean {
+        check(!linksClosed) { "会话已关闭" }
+        links[id]?.takeIf { it.alive }?.let {
+            SyncDiagnostics.log("resume", "openForResume conv=$id 复用已有活连接")
+            return true
+        }
+        var viaResume = false
+        val link = openLoadedAcpLink(
+            sessionForAttempt = { attempt -> fetchSession(id) },
+            open = ::openLink,
+            load = { transport, session ->
+                viaResume = transport.initializeWithResume(session)
+                if (!transport.alive) throw IOException("ACP 连接已断开")
+            }
+        )
+        links[id] = link
+        if (linksClosed) {
+            links.remove(id, link)
+            link.close()
+            error("会话已关闭")
+        }
+        link.publish()
+        SyncDiagnostics.log("resume", "openForResume conv=$id viaResume=$viaResume messages=${link.snapshot().messages.size}")
+        return viaResume
+    }
+
     fun closeAllLinks() {
         linksClosed = true
         links.values.forEach { it.close() }
@@ -1061,6 +1483,10 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
 
     private fun openLink(session: Session): AcpLink {
         val url = normalizeLink(session.link)
+        SyncDiagnostics.log(
+            "acp",
+            "连接建立开始 conv=${session.conversationId} host=${runCatching { URL(url).host }.getOrDefault("?")} sessionId=${session.sessionId}"
+        )
         val raw = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT
@@ -1076,14 +1502,20 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         val sessionToken: String
         try {
             val status = raw.responseCode
-            if (status !in 200..299) throw AcpHttpException(status, "连接")
+            if (status !in 200..299) {
+                SyncDiagnostics.log("acp", "连接失败 conv=${session.conversationId} HTTP $status")
+                throw AcpHttpException(status, "连接")
+            }
             if (!raw.contentType.orEmpty().contains("text/event-stream", ignoreCase = true)) {
+                SyncDiagnostics.log("acp", "连接失败 conv=${session.conversationId} 非事件流 contentType=${raw.contentType}")
                 throw IOException("ACP 接入点未返回事件流")
             }
             connectionId = raw.getHeaderField(ACP_CONNECTION_HEADER)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: throw IOException("ACP 服务未返回连接标识")
             sessionToken = raw.getHeaderField(ACP_SESSION_TOKEN_HEADER)?.trim().orEmpty()
+            SyncDiagnostics.log("acp", "连接成功 conv=${session.conversationId} status=$status connId=${connectionId.take(10)}")
         } catch (t: Throwable) {
+            SyncDiagnostics.log("acp", "连接异常 conv=${session.conversationId} ${t::class.java.simpleName}: ${t.message}")
             runCatching { raw.disconnect() }
             throw t
         }
@@ -1176,7 +1608,8 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             cwd = o.optString("cwd").takeIf { it.isNotBlank() },
             sandboxId = o.optString("sandboxId").takeIf { it.isNotBlank() },
             dataEndpoint = SandboxFiles.dataEndpoint(o),
-            sessionId = o.optString("sessionId").ifBlank { o.optString("session_id") }.ifBlank { id }
+            sessionId = o.optString("sessionId").ifBlank { o.optString("session_id") }.ifBlank { id },
+            runtimeId = o.optString("runtimeId").ifBlank { o.optString("runtime_id") }.ifBlank { null }
         )
     }
 
@@ -1198,7 +1631,14 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             ).firstOrNull { it.isNotBlank() },
             session = parseSession(id, session),
             artifacts = artifactsOf(raw),
-            ask = askOf(o, status)
+            ask = askOf(o, status),
+            // 官方云盘历史定位字段在会话对象顶层；session 子对象里也兜一层。
+            sessionId = o.optString("session_id").ifBlank { o.optString("sessionId") }
+                .ifBlank { session?.optString("session_id").orEmpty() }.ifBlank { null },
+            runtimeId = o.optString("runtime_id").ifBlank { o.optString("runtimeId") }
+                .ifBlank { session?.optString("runtime_id").orEmpty() }.ifBlank { null },
+            projectId = o.optString("project_id").ifBlank { o.optString("projectId") }
+                .ifBlank { o.optJSONObject("manifest")?.optString("projectId").orEmpty() }.ifBlank { null }
         )
     }
 
@@ -1266,10 +1706,20 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         private const val TITLE_LIMIT = 100
         private const val CONNECT_TIMEOUT = 8_000
         private const val READ_TIMEOUT = 15_000
+        /** session/load 的专用长超时：响应要等整段历史回放完，长会话远超 15s（对齐 CloudBuddy 90s）。 */
+        private const val LOAD_TIMEOUT = 90_000
+        /**
+         * session/resume 是「能力探测」，不能复用 LOAD_TIMEOUT——服务端不支持 resume 时
+         * 既可能快速回 method-not-found，也可能静默不应答；若等满 90s 才回退，用户看到的
+         * 就是卡十几秒再全量回放（疑似降级）。给一个短超时，快速判定并写诊断日志。
+         */
+        private const val RESUME_TIMEOUT = 12_000
         private const val PROMPT_READ_TIMEOUT = 10 * 60_000
         private const val TRANSFER_TIMEOUT = 60_000
         private const val LINK_READ_TIMEOUT = 10 * 60_000
         private const val CANCEL_TIMEOUT = 8_000
+        /** 回放进度上报间隔：只更新一行「已收到 N 条」，不触发消息列表重建。 */
+        private const val REPLAY_PROGRESS_INTERVAL_MS = 300L
 
         private const val MAX_INLINE_IMAGE = 8 * 1024 * 1024
         private const val MAX_CACHED_UPLOADS = 4
@@ -1286,6 +1736,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         private const val ACP_CANCEL = "session/cancel"
         private const val ACP_SET_MODEL = "session/set_model"
         private const val ACP_LOAD = "session/load"
+        private const val ACP_RESUME = "session/resume"
         private const val ACP_RESOLVE_INTERRUPTION = "_codebuddy.ai/resolveInterruption"
         private const val REQUEST_ID_HEADER = "X-Request-ID"
 

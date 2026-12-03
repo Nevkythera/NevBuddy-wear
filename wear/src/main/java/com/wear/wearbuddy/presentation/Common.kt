@@ -1,7 +1,15 @@
 package com.wear.wearbuddy.presentation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -30,6 +38,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -60,11 +70,13 @@ import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import com.wear.wearbuddy.data.ChatMessage
 import com.wear.wearbuddy.data.ChatRole
 import com.wear.wearbuddy.data.TaskStatus
+import com.wear.wearbuddy.data.pageSteps
+import com.wear.wearbuddy.data.stepsFacts
+import com.wear.wearbuddy.presentation.components.nevaShimmerBehindContent
 
 /** 触感反馈开关（由设置驱动）。 */
 val LocalHapticsEnabled = staticCompositionLocalOf { true }
@@ -160,7 +172,6 @@ operator fun PaddingValues.plus(other: PaddingValues): PaddingValues {
 fun SectionCard(
     title: String,
     modifier: Modifier = Modifier,
-    transformation: SurfaceTransformation? = null,
     shape: androidx.compose.ui.graphics.Shape = androidx.wear.compose.material3.CardDefaults.shape,
     onClick: () -> Unit = {},
     titleColor: Color = MaterialTheme.colorScheme.primary,
@@ -169,7 +180,6 @@ fun SectionCard(
     Card(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        transformation = transformation,
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
@@ -311,29 +321,41 @@ fun FieldInput(
 @Composable
 fun MessageBubble(
     message: ChatMessage,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showThoughts: Boolean = false,
 ) {
     val copy = rememberCopyText()
     when (message.role) {
-        ChatRole.THOUGHT -> ThoughtCard(message.text, copy, modifier)
+        ChatRole.THOUGHT -> ThoughtCard(message.text, copy, modifier, showThoughts)
         ChatRole.TOOL -> ToolCallRow(message.text, copy, modifier)
         else -> {
+            // 用户消息用 Material You（莫奈）强调色高亮，与助手的灰色容器明确区分；
+            // 强调色取自当前 colorScheme 的 primaryContainer / onPrimaryContainer，
+            // 会随主题色（蓝/绿/紫/琥珀）一起变化。
+            val isUser = message.role == ChatRole.USER
             Card(
                 onClick = {},
                 onLongClick = { copy(message.text) },
                 onLongClickLabel = LocalStrings.current.copyTextLabel,
                 modifier = modifier.fillMaxWidth(),
-                transformation = null,
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.onSurface
+                    containerColor = if (isUser) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Text(
-                    message.text,
-                    style = MaterialTheme.typography.bodySmall
-                )
+                // 助手输出走轻量 Markdown 渲染：标题/列表/引用/代码块识别成对应控件，
+                // 其余文本原样显示（宽松解析）。用户/思考/工具消息维持原纯文本样式。
+                if (message.role == ChatRole.ASSISTANT) {
+                    com.wear.wearbuddy.presentation.components.MarkdownText(message.text)
+                } else {
+                    Text(
+                        message.text,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
     }
@@ -407,10 +429,12 @@ private fun ToolCallRow(
 private fun ThoughtCard(
     text: String,
     copy: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showThoughts: Boolean = false
 ) {
     val s = LocalStrings.current
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    // showThoughts 全局开关决定思考分片默认是否展开（移植自 CloudBuddy）。
+    var expanded by rememberSaveable(showThoughts) { mutableStateOf(showThoughts) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val surface = MaterialTheme.colorScheme.surfaceContainer
@@ -469,6 +493,150 @@ private fun ThoughtCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+/**
+ * 一轮对话的「中间步骤」折叠组（移植自 CloudBuddy StepsGroup）。
+ *
+ * 折叠时只占一行摘要（N 个步骤 / 工具调用 / 思考），点整行展开/收回，箭头翻转。
+ * 展开明细按页铺（先铺最近一页，更早的压进顶部一行按需补齐），避免长任务一次性
+ * 组合几十上百个卡片卡首帧。展开/收回用 AnimatedVisibility 播一次高度动画；组内
+ * 还有步骤在跑时不播（明细每个分片都在变高，动画会被反复打断并逐帧重测）。
+ *
+ * 展开态由外部（会话级）控制，手动点过只影响当前会话的这一条。
+ */
+@Composable
+fun StepsGroup(
+    steps: List<ChatMessage>,
+    expanded: Boolean,
+    showThoughts: Boolean,
+    groupKey: String,
+    onToggle: () -> Unit,
+    /**
+     * 该步骤组所属会话正在执行、且这是当前轮——由调用方（会话页）判定。
+     * 组内有工具处于 `…` 运行态时自身即 running；但 agent 在思考 / 写正文的间隙，
+     * 整轮工具可能都是已完成态（facts.running=false），此时仍需靠本标志让当前轮
+     * 的步骤卡片继续显示异步加载微光。历史已完成轮调用方不传 true，故不会闪。
+     */
+    executing: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val facts = remember(steps) { stepsFacts(steps) }
+    val accent = when {
+        facts.failed -> MaterialTheme.colorScheme.error
+        facts.running -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    // 第一行：运行中显示「正在做什么」，否则只显示步骤总数（不再堆工具/思考数）。
+    val label = facts.current
+        ?.let { "正在 " + it.text.lineSequence().firstOrNull().orEmpty().take(20) }
+        ?: "${facts.total} 个步骤"
+    val rotation = remember { Animatable(0f) }
+    LaunchedEffect(expanded) {
+        rotation.animateTo(if (expanded) 180f else 0f, animationSpec = tween(300))
+    }
+
+    var showAll by rememberSaveable(groupKey) { mutableStateOf(false) }
+    val page = remember(steps, showAll) { pageSteps(steps, showAll) }
+    val animateToggle = !facts.busy
+
+    // 用自绘容器替代 Wear Card：Wear Material3 的 Card 内部施加了
+    // defaultMinSize(0, CardDefaults.Height)，折叠态只剩一行标题时下方会留出一大块空占位。
+    // 这里用 Box + background + clip 精确贴合内容高度，折叠态不再有空占位。
+    // 执行中叠 Neva 微光扫光：亮带画在内容之下、不铺灰底，与全局时钟同步，
+    // 扫过正在执行中的步骤卡片。组内有工具在跑(facts.running)或整个会话正在执行
+    // 当前轮(executing)都算执行中——后者覆盖工具间隙（思考 / 写正文）这类卡片。
+    val shimmering = facts.running || executing
+    val cardShape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .let { if (shimmering) it.nevaShimmerBehindContent(cardShape) else it }
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = rotation.value },
+                    tint = accent
+                )
+                Icon(
+                    if (facts.hasThought) Icons.Rounded.Psychology else Icons.Rounded.Build,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = accent
+                )
+                // 摘要拆成两行：第一行步骤总数 / 正在做什么，第二行工具调用 + 思考数。
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val toolsText = if (facts.tools > 0) "${facts.tools} 次工具调用" else ""
+                    val thoughtsText = if (facts.thoughts > 0) "${facts.thoughts} 段思考" else ""
+                    val notesText = if (facts.notes > 0) "${facts.notes} 段过程说明" else ""
+                    val secondLine = listOf(toolsText, thoughtsText, notesText)
+                        .filter { it.isNotEmpty() }.joinToString(" · ")
+                        .ifEmpty { "过程" }
+                    Text(
+                        secondLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                // 右侧圆环指示器强调工具调用等运行状态：
+                // 运行中走不确定态持续转动；否则按已完成/总数显示确定进度。
+                if (facts.running) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 3.dp)
+                } else if (facts.tools > 0) {
+                    CircularProgressIndicator(
+                        progress = { facts.toolsDone.toFloat() / facts.tools.toFloat() },
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 3.dp
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                modifier = Modifier.fillMaxWidth(),
+                enter = if (animateToggle) expandVertically(expandFrom = Alignment.Top) else EnterTransition.None,
+                exit = if (animateToggle) shrinkVertically(shrinkTowards = Alignment.Top) else ExitTransition.None,
+            ) {
+                Column(
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (page.hidden > 0) {
+                        Text(
+                            "展开更早的 ${page.hidden} 个步骤",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { showAll = true }.padding(vertical = 2.dp)
+                        )
+                    }
+                    page.rows.forEach { step ->
+                        MessageBubble(step, showThoughts = showThoughts)
+                    }
+                }
+            }
         }
     }
 }

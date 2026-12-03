@@ -35,9 +35,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.EdgeButton
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
@@ -45,7 +45,11 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.wear.wearbuddy.BuildConfig
 import com.wear.wearbuddy.R
+import com.wear.wearbuddy.data.SyncDiagnostics
+import com.wear.wearbuddy.presentation.CrashLogger
 import com.wear.wearbuddy.presentation.LocalStrings
+import com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator
+import com.wear.wearbuddy.presentation.components.SquareEdgeButton
 import com.wear.wearbuddy.presentation.plus
 import com.wear.wearbuddy.presentation.rememberCopyText
 
@@ -56,7 +60,7 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val appIcon = remember(context) {
         context.packageManager.getApplicationIcon(context.packageName).toBitmap(160, 160).asImageBitmap()
     }
-    val listState = rememberTransformingLazyColumnState()
+    val listState = rememberScalingLazyListState()
     val uriHandler = LocalUriHandler.current
     val copy = rememberCopyText()
     val repository = "https://github.com/${BuildConfig.UPDATE_REPOSITORY}"
@@ -65,15 +69,16 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         scrollState = listState,
         modifier = modifier,
         contentPadding = PaddingValues(0.dp),
+        scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         edgeButton = {
-            EdgeButton(onClick = onBack) {
+            SquareEdgeButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(s.back, maxLines = 1)
             }
         }
     ) { padding ->
-        TransformingLazyColumn(
+        ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -159,6 +164,40 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         Text("Oride", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                         Text(s.developerRole, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+            // 诊断入口：无 adb 时把最近一次崩溃堆栈复制到剪贴板，便于反馈。
+            item(key = "crash-log") {
+                FilledTonalButton(
+                    onClick = {
+                        val log = CrashLogger.read(context) ?: "尚无崩溃记录"
+                        copy(log)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("复制崩溃日志", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            // 同步诊断：冷启动快路径每一步（下载/resume/ACP 连接/降级原因）都落盘，
+            // 复制到剪贴板即可快速锁定「同步被降级」发生在哪一步。
+            item(key = "sync-log") {
+                FilledTonalButton(
+                    onClick = {
+                        val log = SyncDiagnostics.read()?.takeIf { it.isNotBlank() }
+                            ?: "尚无同步诊断记录"
+                        copy(log)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("复制同步诊断日志", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            item(key = "sync-log-clear") {
+                FilledTonalButton(
+                    onClick = { SyncDiagnostics.clear() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("清空同步诊断日志", style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

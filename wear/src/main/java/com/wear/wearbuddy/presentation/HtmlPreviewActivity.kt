@@ -83,7 +83,7 @@ class HtmlPreviewActivity : ComponentActivity() {
             return
         }
         setContent {
-            WearbuddyTheme(themeColor = settings.themeColor, fontScale = settings.fontScale) {
+            WearbuddyTheme(themeColor = settings.themeColor, displayScale = settings.displayScale) {
                 var html by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(path) {
                     html = withContext(Dispatchers.IO) { file.readText() }

@@ -8,9 +8,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import com.wear.wearbuddy.presentation.components.ShapeAwareScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.*
 import com.wear.wearbuddy.data.Task
 import com.wear.wearbuddy.data.TaskStatus
@@ -30,10 +30,11 @@ fun TasksPage(actions: AppViewModel, modifier: Modifier = Modifier) {
 @Composable
 internal fun ConversationList(state: UiState, onNew: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
-    val list = rememberTransformingLazyColumnState()
+    val list = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
-    ScreenScaffold(scrollState = list, modifier = modifier, contentPadding = PaddingValues(0.dp)) { padding ->
-        TransformingLazyColumn(state = list, modifier = Modifier.fillMaxSize(),
+    ScreenScaffold(scrollState = list, modifier = modifier, contentPadding = PaddingValues(0.dp),
+        scrollIndicator = { com.wear.wearbuddy.presentation.components.ShapeAwareScrollIndicator(list) }) { padding ->
+        ShapeAwareScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = padding + PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 32.dp)) {
             item(key = "header") {
@@ -71,7 +72,6 @@ internal fun ConversationList(state: UiState, onNew: () -> Unit, onOpen: (String
 @Composable
 internal fun TaskCard(
     task: Task,
-    transformation: SurfaceTransformation? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -81,7 +81,6 @@ internal fun TaskCard(
         onLongClick = { copy(task.title) },
         onLongClickLabel = LocalStrings.current.copyTextLabel,
         modifier = modifier.heightIn(min = 48.dp),
-        transformation = transformation,
         colors = ButtonDefaults.filledTonalButtonColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),

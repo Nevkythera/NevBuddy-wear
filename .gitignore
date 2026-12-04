@@ -37,3 +37,4 @@ local.properties
 /dist/
 
 /*-source.zip
+scripts/__pycache__/

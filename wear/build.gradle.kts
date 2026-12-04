@@ -21,7 +21,7 @@ android {
 
     defaultConfig {
         applicationId = "com.Nevkythera.NevBuddyWear"
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"Nevkythera/NevBuddy\"")
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"Nevkythera/NevBuddy-wear\"")
         // Android 8.0 = API 26
         minSdk = 26
         targetSdk = 37

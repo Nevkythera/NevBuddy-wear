@@ -20,9 +20,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Release validation failed' }
 & git push origin main
 if ($LASTEXITCODE -ne 0) { throw 'Source push failed' }
 # Local releases do not trigger a second tag build; GitHub creates the tag at the pushed commit.
-& $githubCli release create $Tag --repo Nevkythera/NevBuddy --target main --draft --title "NevBuddy $Tag" --notes-file "docs/releases/$($Tag.Substring(1)).md"
+& $githubCli release create $Tag --repo Nevkythera/NevBuddy-wear --target main --draft --title "NevBuddy $Tag" --notes-file "docs/releases/$($Tag.Substring(1)).md"
 if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed' }
-& $githubCli release upload $Tag "dist/NevBuddy-$Tag-release.apk" dist/SHA256SUMS --repo Nevkythera/NevBuddy
+& $githubCli release upload $Tag "dist/NevBuddy-$Tag-release.apk" dist/SHA256SUMS --repo Nevkythera/NevBuddy-wear
 if ($LASTEXITCODE -ne 0) { throw 'Asset upload failed; release stays draft' }
-& $githubCli release edit $Tag --repo Nevkythera/NevBuddy --draft=false --latest
+& $githubCli release edit $Tag --repo Nevkythera/NevBuddy-wear --draft=false --latest
 if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

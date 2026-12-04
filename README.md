@@ -1,25 +1,19 @@
 # NevBuddy
 
-独立运行在 Wear OS 上的 WorkBuddy 客户端，使用官方 Wear Compose Material 3 / Material 3 Expressive 组件。
-
-> **独立项目声明**：NevBuddy 是一个由社区开发者独立维护的 Wear OS 客户端项目，最初基于
-> [Oride-it/Wearbuddy](https://github.com/Oride-it/Wearbuddy) 二次开发而来，现已作为独立项目单独维护。
-> 相对于来源项目，NevBuddy 在会话同步语义、渲染轮数窗口、对话折叠、Markdown 富文本、
-> Neva 导航/动画与退出动画、OOM 防护等方面做了大量改造，并使用独立的应用名与包名
-> （`com.Nevkythera.NevBuddyWear`）。NevBuddy 不代表来源项目官方立场，也不向其提交合并请求；
-> 来源项目的原始实现与版权归原作者所有，本项目遵循 MIT 许可证。
+独立运行在 Wear OS 上的 WorkBuddy 客户端，基于官方 Wear Compose Material 3 / Material 3 Expressive 构建，包名 `com.Nevkythera.NevBuddyWear`。
 
 ## 功能
 
 - 云端会话、任务、产物下载与本地预览。
 - 多账号保存与切换，独立 Cookie 存储。
 - 内置文件夹和图片选择器，无需系统文件管理器。
+- 会话同步、渲染轮数窗口、对话折叠与 Markdown 富文本。
 - GitHub Release 更新检测、更新说明、下载进度与系统安装。
 
 ## 安装
 
 从本仓库 Releases 下载名称为 `NevBuddy-v版本号-release.apk` 的正式安装包。
-首次安装含更新功能的版本后，后续正式版本可通过应用启动检查或“我的 → 检测更新”获取。
+首次安装含更新功能的版本后，后续正式版本可通过应用启动检查或「我的 → 检测更新」获取。
 下载包会验证 SHA-256、包名、版本和签名；Android 仍会要求用户确认安装。
 部分 Wear OS 设备没有系统安装器或未知来源授权页面，此时需要通过 ADB 安装。
 
@@ -45,11 +39,15 @@
 维护者可以在本机登录 GitHub CLI 后运行 `scripts/publish-release.ps1 -Tag v版本号`。也可通过 GitHub Actions 自动构建：配置以下加密 Secrets，更新版本号及
 `docs/releases/版本号.md`，然后推送相应的 `v版本号` 标签：
 
-- `ANDROID_KEYSTORE_BASE64`：原正式版 JKS 文件的 Base64。
+- `ANDROID_KEYSTORE_BASE64`：正式版 JKS 文件的 Base64。
 - `ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
 
 工作流会测试并构建正式 APK、生成 SHA-256 校验文件，再发布 Release。签名必须始终与最初版本一致。
-更新源在 `wear/build.gradle.kts` 的 `UPDATE_REPOSITORY` 中配置；Fork 后请修改为自己的仓库。
+更新源在 `wear/build.gradle.kts` 的 `UPDATE_REPOSITORY` 中配置，当前指向本仓库 `Nevkythera/NevBuddy-wear`；
+更换仓库时需同步修改该值，否则客户端检测更新会指向错误地址。
+
+官方仓库已配置加密签名 Secrets。推送版本标签会自动构建发布；已发布版本不会被重复运行覆盖。
+也可在 Actions 的 Signed release 中选择 Run workflow 并输入已有标签，仅验证已有正式发行版。
 
 ## 说明
 
@@ -59,6 +57,3 @@
 ## 许可证
 
 MIT，见 LICENSE。
-
-官方仓库已配置加密签名 Secrets。推送版本标签会自动构建发布；已发布版本不会被重复运行覆盖。
-也可在 Actions 的 Signed release 中选择 Run workflow 并输入已有标签，仅验证已有正式发行版。

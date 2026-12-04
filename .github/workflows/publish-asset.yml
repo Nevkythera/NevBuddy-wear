@@ -1,0 +1,32 @@
+name: Upload prerelease asset
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing prerelease tag to attach the APK to'
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout APK branch
+        uses: actions/checkout@v4
+        with:
+          ref: release-asset
+      - name: Upload signed APK to prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          APK="NevBuddy-${TAG}-release.apk"
+          test -f "$APK" || { echo "missing $APK"; ls -la; exit 1; }
+          SHA=$(sha256sum "$APK" | awk '{print $1}')
+          SIZE=$(stat -c %s "$APK")
+          echo "asset=$APK size=$SIZE sha256=$SHA"
+          gh release upload "$TAG" "$APK" --repo "${{ github.repository }}" --clobber
+          gh release edit "$TAG" --prerelease --draft=false --repo "${{ github.repository }}"
+          echo "=== attachments after upload ==="
+          gh release view "$TAG" --repo "${{ github.repository }}" --json assets,tagName,isPrerelease

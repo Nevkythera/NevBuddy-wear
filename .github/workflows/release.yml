@@ -56,16 +56,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          IS_PRERELEASE=false
+          case "$RELEASE_TAG" in *-beta*|*-preview*|*-rc*) IS_PRERELEASE=true ;; esac
           if gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/release-draft.txt"; then
-            if grep -qx false "$RUNNER_TEMP/release-draft.txt"; then
-              echo "Release already published; signed build verified without replacing public assets."
-              exit 0
-            fi
+            echo "Release $RELEASE_TAG already exists; uploading/refreshing signed assets."
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft --title "NevBuddy $RELEASE_TAG" --notes-file "docs/releases/${RELEASE_TAG#v}.md"
+            if [ "$IS_PRERELEASE" = true ]; then
+              gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "NevBuddy $RELEASE_TAG"
+            else
+              gh release create "$RELEASE_TAG" --verify-tag --draft --title "NevBuddy $RELEASE_TAG" --notes-file "docs/releases/${RELEASE_TAG#v}.md"
+            fi
           fi
           gh release upload "$RELEASE_TAG" "dist/NevBuddy-$RELEASE_TAG-release.apk" dist/SHA256SUMS --clobber
-          gh release edit "$RELEASE_TAG" --draft=false --latest
+          if [ "$IS_PRERELEASE" = true ]; then
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease
+          else
+            gh release edit "$RELEASE_TAG" --draft=false --latest
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: signed-release-${{ env.RELEASE_TAG }}

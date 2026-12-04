@@ -59,8 +59,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
-import androidx.compose.ui.platform.LocalDensity
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -95,11 +93,25 @@ import com.wear.wearbuddy.vm.AppViewModel
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 
-private val ChatControlsBottomInset = 22.dp
 private val ChatTopInset = 26.dp
+/** 输入条高度（两个 58.dp 宽 × 48.dp 高的圆角按钮） */
+private val InputBarHeight = 48.dp
+/**
+ * 输入条距屏幕底缘：上移给最底部的分页指示器让位，二者垂直错开不重叠。
+ */
+private val ChatControlsBottomInset = 40.dp
+/**
+ * 分页指示器贴屏幕底缘正中（M3 标准位置），位于输入条下方，
+ * 不再悬在输入条上方。
+ */
+private val PagerIndicatorBottomInset = 10.dp
+/** 控制页内容底部留白 */
 private val ChatBottomInset = ChatControlsBottomInset + 58.dp
-/** 分页条落在输入条上方（输入条约 48.dp 高 + 22.dp 底距） */
-private val PagerIndicatorBottomInset = ChatControlsBottomInset + 54.dp
+/**
+ * 会话页列表底部留白：必须盖过输入条顶部（40 + 48 = 88dp）+ 余量，
+ * 否则滚到末尾时最后一条消息会被输入条遮挡。控制页无末尾锚点定位需求，仍用 ChatBottomInset。
+ */
+private val ChatConversationBottomInset = ChatControlsBottomInset + InputBarHeight + 16.dp
 private const val LATEST_MESSAGE = "latest-message"
 private const val ASK_CARD = "ask"
 private const val TASK_DETAIL_PAGE_COUNT = 2
@@ -189,7 +201,7 @@ private fun TaskConversation(
                 modifier = Modifier.fillMaxSize())
         }
 
-        // 官方 M3 分页条：随当前页高亮，圆/方屏通用。
+        // 官方 M3 分页条：随当前页高亮，圆/方屏通用。贴屏幕底缘正中（输入条下方）。
         HorizontalPageIndicator(
             pagerState = pagerState,
             modifier = Modifier
@@ -256,20 +268,11 @@ private fun ConversationPage(
         (if (loadingEmptyHistory || waitingForFirstMessage) 1 else timeline.size) +
             (if (showPendingReply) 1 else 0) +
             (if (hasEarlier) 1 else 0) // 「显示更早」入口占一个 item
-    val latestKey = if (ask == null) LATEST_MESSAGE else ASK_CARD
-    val reserve = with(LocalDensity.current) { (ChatTopInset + ChatBottomInset).roundToPx() }
-    val tolerance = with(LocalDensity.current) { 18.dp.roundToPx() }
-    val atLatest by remember(listState, latestKey, reserve, tolerance) {
-        derivedStateOf {
-            val layout = listState.layoutInfo
-            val row = layout.visibleItemsInfo.firstOrNull { it.key == latestKey }
-            val target = (layout.viewportSize.height - reserve).coerceAtLeast(0)
-            row != null && when {
-                latestKey == ASK_CARD -> row.offset in -tolerance..tolerance
-                !listState.canScrollBackward -> row.offset <= target + tolerance
-                else -> row.offset in (target - tolerance)..(target + tolerance)
-            }
-        }
+    // 迁移后会话页末项就是 LATEST_MESSAGE（停止/产物/工作区卡片已移到第 1 页），
+    // 不再需要旧版「把末尾锚点顶到距底 reserve、给后面的卡片腾位置」的推算：
+    // 滚到物理底部（canScrollForward == false）即视为「在最新」，与容器锚点/缩放无关。
+    val atLatest by remember(listState) {
+        derivedStateOf { !listState.canScrollForward }
     }
     val latestVisible by rememberUpdatedState(atLatest)
     var followLatest by remember { mutableStateOf(true) }
@@ -288,9 +291,11 @@ private fun ConversationPage(
         }
     }
     suspend fun scrollToLatest() {
-        val height = snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
-        val offset = if (ask != null) 0 else -(height - reserve).coerceAtLeast(0)
-        listState.scrollToItem(conversationEndIndex, offset)
+        // 滚到列表末项（LATEST_MESSAGE / ASK_CARD）并贴合物理底部。底部留白由
+        // contentPadding.bottom = ChatConversationBottomInset 提供，保证末条消息完整显示在
+        // 输入条与分页条上方。旧版用 -(height - reserve) 负 offset 硬顶，是为末项后还有
+        // 控制卡片预留空间；卡片迁移后该 offset 会被 maxScroll 钳制，导致定位偏移/遮挡。
+        listState.scrollToItem(conversationEndIndex)
     }
     val hasConversation = state.history.isNotEmpty() || ask != null
     LaunchedEffect(listState) {
@@ -301,7 +306,7 @@ private fun ConversationPage(
             }
         }
     }
-    LaunchedEffect(conversationEndIndex, state.history.lastOrNull(), ask, reserve, state.foldMode, state.collapseSteps) {
+    LaunchedEffect(conversationEndIndex, state.history.lastOrNull(), ask, state.foldMode, state.collapseSteps) {
         if (hasConversation && followLatest) scrollToLatest()
     }
 
@@ -326,7 +331,7 @@ private fun ConversationPage(
                 start = 12.dp,
                 end = 12.dp,
                 top = ChatTopInset,
-                bottom = ChatBottomInset
+                bottom = ChatConversationBottomInset
             )
         ) {
             // 对话消息（加载态由外层全屏覆盖层呈现，这里只留一个占位以维持索引）

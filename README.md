@@ -56,4 +56,4 @@
 
 ## 许可证
 
-MIT，见 LICENSE。
+GPL-3.0，见 LICENSE。

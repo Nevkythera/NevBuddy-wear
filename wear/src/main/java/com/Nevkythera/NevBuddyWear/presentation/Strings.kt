@@ -358,11 +358,11 @@ private object ZhStrings : LocalizedStrings {
     override val appIntro =
         "NevBuddy 是一个可独立运行在 Wear OS 手表上的 WorkBuddy 客户端。登录后，你可以在手表上发起云端任务、切换模型、查看进度并继续对话。\n\n" +
             "你也可以浏览工作区、预览或下载任务生成的文件，把常用指令保存为项目，下次一键运行。"
-    override val appLicense = "本项目采用 MIT 开源许可证。"
+    override val appLicense = "本项目采用 GPL-3.0 开源许可证。"
     override val sourceRepository = "项目地址"
     override val developerList = "原项目作者"
     override val developerRole = "原项目作者（Wearbuddy）"
-    override val developerNote = "Oride 是上游 Wearbuddy 项目的作者，并非本软件的作者。Neva 与 NevBuddy 均为 Nevkythera 的项目，由 Nevkythera 开发维护。"
+    override val developerNote = "Oride 是上游 Wearbuddy 项目的作者，并非本软件的作者。NevBuddy 由 Nevkythera 开发维护。"
     override val storageTitle = "存储空间"
     override val storageCache = "缓存"
     override val storageData = "数据"
@@ -539,11 +539,11 @@ private object EnStrings : LocalizedStrings {
     override val appIntro =
         "NevBuddy is a standalone WorkBuddy client for Wear OS. Sign in to start cloud tasks, switch models, follow progress, and keep the conversation going from your watch.\n\n" +
             "Browse the workspace, preview or download task files, and save frequent prompts as projects you can run with one tap."
-    override val appLicense = "This project is released under the MIT License."
+    override val appLicense = "This project is released under the GNU GPL v3 License."
     override val sourceRepository = "Source repository"
     override val developerList = "Original project author"
     override val developerRole = "Original project author (Wearbuddy)"
-    override val developerNote = "Oride is the author of the upstream Wearbuddy project, not of this app. Neva and NevBuddy are both projects of Nevkythera, developed and maintained by Nevkythera."
+    override val developerNote = "Oride is the author of the upstream Wearbuddy project, not of this app. NevBuddy is developed and maintained by Nevkythera."
     override val storageTitle = "Storage"
     override val storageCache = "Cache"
     override val storageData = "Data"

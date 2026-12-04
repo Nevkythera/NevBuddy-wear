@@ -169,6 +169,8 @@ interface LocalizedStrings {
     val growthCompleted: String
     val growthClaimed: String
     val notSupported: String
+    val checkUpdate: String
+    val checkPrerelease: String
     // 关于
     val aboutApp: String
     val appIntroTitle: String
@@ -294,7 +296,7 @@ private object ZhStrings : LocalizedStrings {
     override val collapseSteps = "折叠中间步骤"
     override val showThoughts = "展开思考过程"
     override val liveThought = "显示实时思考过程"
-    override val liveThoughtTitle = "实时思考"
+    override val liveThoughtTitle = "正在思考…"
     override val backToBottom = "回到底部"
     override val flatList = "滚动容器平铺"
     override val historyTurns = "一次渲染多少轮"
@@ -349,6 +351,8 @@ private object ZhStrings : LocalizedStrings {
     override val growthCompleted = "已完成"
     override val growthClaimed = "奖励已领取"
     override val notSupported = "当前功能暂未支持"
+    override val checkUpdate = "检测更新"
+    override val checkPrerelease = "检测预览版"
     override val aboutApp = "关于 NevBuddy"
     override val appIntroTitle = "应用介绍"
     override val appIntro =
@@ -473,7 +477,7 @@ private object EnStrings : LocalizedStrings {
     override val collapseSteps = "Collapse intermediate steps"
     override val showThoughts = "Expand thoughts"
     override val liveThought = "Show live thoughts"
-    override val liveThoughtTitle = "Live thoughts"
+    override val liveThoughtTitle = "Thinking…"
     override val backToBottom = "Back to bottom"
     override val flatList = "Flat scroll container"
     override val historyTurns = "Turns rendered at once"
@@ -528,6 +532,8 @@ private object EnStrings : LocalizedStrings {
     override val growthCompleted = "Completed"
     override val growthClaimed = "Reward claimed"
     override val notSupported = "Not available yet"
+    override val checkUpdate = "Check for updates"
+    override val checkPrerelease = "Check preview build"
     override val aboutApp = "About NevBuddy"
     override val appIntroTitle = "Introduction"
     override val appIntro =

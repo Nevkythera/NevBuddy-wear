@@ -15,12 +15,18 @@ class AppUpdatesTest {
         .put("assets", JSONArray().put(JSONObject().put("name", "NevBuddy-$tag-release.apk")
             .put("browser_download_url", "https://github.com/Nevkythera/NevBuddy-wear/releases/download/$tag/NevBuddy-$tag-release.apk")
             .put("size", 3).put("digest", "sha256:" + "a".repeat(64))))
-    @Test fun versionsAreComparedNumericallyAndIgnorePreviewAndDowngrades() {
+    @Test fun versionsAreComparedNumericallyAndIgnoreDowngrades() {
         assertTrue(AppUpdates.isNewer("v1.0.10", "1.0.9"))
-        for (v in listOf("1.0.9", "1.0.8", "v1.1.0-beta", "latest", "999999999999999999999999.0.0"))
+        // 预发布 tag 按主版本号比较（忽略 -beta/-preview 后缀），供预览版通道使用。
+        assertTrue(AppUpdates.isNewer("v1.1.0-beta", "1.0.9"))
+        for (v in listOf("1.0.9", "1.0.8", "latest", "999999999999999999999999.0.0"))
             assertFalse(v, AppUpdates.isNewer(v, "1.0.9"))
+        // 正式版通道仍拒绝 prerelease / draft；预览版通道接受。
         assertNull(AppUpdates.parseRelease(release().put("prerelease", true).toString(), "1.0.9"))
+        assertNull(AppUpdates.parseRelease(release().put("draft", true).toString(), "1.0.9"))
         assertNull(AppUpdates.parseRelease(release("v1.0.8").toString(), "1.0.9"))
+        assertNotNull(AppUpdates.parseRelease(
+            release("v1.0.10-beta1").put("prerelease", true).toString(), "1.0.9", allowPrerelease = true))
     }
     @Test fun onlyOfficialReleaseApksWithChecksumsAreAccepted() {
         assertEquals("1.0.10", AppUpdates.parseRelease(release().toString(), "1.0.9")!!.version)

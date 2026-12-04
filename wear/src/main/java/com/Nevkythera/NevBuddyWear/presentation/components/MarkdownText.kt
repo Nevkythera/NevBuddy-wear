@@ -1,7 +1,9 @@
 package com.Nevkythera.NevBuddyWear.presentation.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,12 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -169,7 +171,10 @@ private fun MarkdownBlock(block: MdBlock, compact: Boolean) {
 }
 
 /**
- * 表格：手表屏幕窄，用横向可滚动的行列网格渲染，遇到宽表可左右滑动查看。
+ * 表格：每个单元格固定列宽并带边框（真正的格子），整张表放进横向滚动容器。
+ *
+ * 关键修复：不能在 horizontalScroll 的无界宽度里用 weight —— 那会让所有列被压到最小宽度、
+ * 文本全挤在最左侧。改为固定列宽后表格有固有宽度，超出屏幕即可左右滑动查看。
  * 表头用主色强调并加粗，数据行斑马纹交替底色，列按对齐标记排布。
  */
 @Composable
@@ -177,34 +182,46 @@ private fun MarkdownTable(block: MdBlock.Table) {
     if (block.header.isEmpty()) return
     val scroll = rememberScrollState()
     val columnCount = block.header.size
-    val cellPadding = 6.dp
-    val outline = MaterialTheme.colorScheme.outlineVariant
+    // 固定列宽：比旧版 44dp 明显加宽，增大单元格文本显示范围；宽表超出屏幕即可横向滚动。
+    val cellWidth = 96.dp
+    val cellPadding = 8.dp
+    val borderColor = MaterialTheme.colorScheme.outlineVariant
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
-            .padding(4.dp)
-            .horizontalScroll(scroll),
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(4.dp),
     ) {
-        // 表头
-        TableRow(
-            cells = block.header,
-            alignments = block.alignments,
-            columnCount = columnCount,
-            header = true,
-            cellPadding = cellPadding,
-        )
-        Spacer(Modifier.height(1.dp).fillMaxWidth().background(outline))
-        // 数据行（斑马纹）
-        block.rows.forEachIndexed { rowIndex, cells ->
-            TableRow(
-                cells = cells,
-                alignments = block.alignments,
-                columnCount = columnCount,
-                header = false,
-                shaded = rowIndex % 2 == 1,
-                cellPadding = cellPadding,
-            )
+        // 横向滚动只包住表格网格；内层 Column 采用固有宽度（由各单元格固定宽度决定），
+        // 因此表格总宽可超过屏幕宽度并左右滑动。
+        Row(modifier = Modifier.horizontalScroll(scroll)) {
+            Column {
+                // 表头
+                TableRow(
+                    cells = block.header,
+                    alignments = block.alignments,
+                    columnCount = columnCount,
+                    cellWidth = cellWidth,
+                    cellPadding = cellPadding,
+                    borderColor = borderColor,
+                    header = true,
+                )
+                // 数据行（斑马纹）
+                block.rows.forEachIndexed { rowIndex, cells ->
+                    TableRow(
+                        cells = cells,
+                        alignments = block.alignments,
+                        columnCount = columnCount,
+                        cellWidth = cellWidth,
+                        cellPadding = cellPadding,
+                        borderColor = borderColor,
+                        header = false,
+                        shaded = rowIndex % 2 == 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -214,33 +231,34 @@ private fun TableRow(
     cells: List<String>,
     alignments: List<MdBlock.Table.Align>,
     columnCount: Int,
-    header: Boolean,
+    cellWidth: androidx.compose.ui.unit.Dp,
     cellPadding: androidx.compose.ui.unit.Dp,
+    borderColor: androidx.compose.ui.graphics.Color,
+    header: Boolean,
     shaded: Boolean = false,
 ) {
-    Row(
-        modifier = Modifier
-            .let {
-                if (shaded) it.background(MaterialTheme.colorScheme.surfaceContainer)
-                else it
-            }
-            .padding(vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row {
         for (col in 0 until columnCount) {
             val cell = cells.getOrNull(col).orEmpty()
             val align = alignments.getOrNull(col) ?: MdBlock.Table.Align.LEFT
-            val hAlign = when (align) {
-                MdBlock.Table.Align.LEFT -> Alignment.Start
-                MdBlock.Table.Align.CENTER -> Alignment.CenterHorizontally
-                MdBlock.Table.Align.RIGHT -> Alignment.End
+            val contentAlignment = when (align) {
+                MdBlock.Table.Align.LEFT -> Alignment.CenterStart
+                MdBlock.Table.Align.CENTER -> Alignment.Center
+                MdBlock.Table.Align.RIGHT -> Alignment.CenterEnd
             }
-            BoxWithAlignment(
+            // 表头用主色淡底 + 主色粗字；数据行斑马纹用 surfaceContainer 交替。
+            val cellBg = when {
+                header -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                shaded -> MaterialTheme.colorScheme.surfaceContainer
+                else -> null
+            }
+            Box(
                 modifier = Modifier
-                    .widthIn(min = 44.dp)
-                    .weight(1f, fill = false)
-                    .padding(horizontal = cellPadding),
-                alignment = hAlign,
+                    .width(cellWidth)
+                    .border(0.5.dp, borderColor)
+                    .let { if (cellBg != null) it.background(cellBg) else it }
+                    .padding(cellPadding),
+                contentAlignment = contentAlignment,
             ) {
                 Text(
                     inlineText(cell),
@@ -250,25 +268,11 @@ private fun TableRow(
                         color = if (header) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface,
                     ),
-                    maxLines = 4,
+                    maxLines = 6,
                 )
             }
         }
     }
-}
-
-/** 按水平对齐方式把内容放进一个最小宽度的盒子。 */
-@Composable
-private fun BoxWithAlignment(
-    modifier: Modifier = Modifier,
-    alignment: Alignment.Horizontal,
-    content: @Composable () -> Unit,
-) {
-    androidx.compose.foundation.layout.Box(modifier, contentAlignment = when (alignment) {
-        Alignment.Start -> Alignment.CenterStart
-        Alignment.End -> Alignment.CenterEnd
-        else -> Alignment.Center
-    }) { content() }
 }
 
 @Composable

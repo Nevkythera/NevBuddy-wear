@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.Nevkythera.NevBuddyWear.BuildConfig
 import com.Nevkythera.NevBuddyWear.data.AppRelease
 import com.Nevkythera.NevBuddyWear.data.AppUpdates
+import com.Nevkythera.NevBuddyWear.data.UpdateChannel
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -21,12 +22,12 @@ class UpdateViewModel(app: Application): AndroidViewModel(app) {
     private val mutable = MutableStateFlow(UpdateState())
     internal val state = mutable.asStateFlow()
     private var job: Job? = null
-    fun check(manual: Boolean = false) {
+    fun check(manual: Boolean = false, channel: UpdateChannel = UpdateChannel.STABLE) {
         if (job?.isActive == true || (!manual && mutable.value.visible)) return
         job = viewModelScope.launch {
             mutable.value = UpdateState(visible = manual, checking = true)
             try {
-                val release = withContext(Dispatchers.IO) { AppUpdates.latest(BuildConfig.VERSION_NAME) }
+                val release = withContext(Dispatchers.IO) { AppUpdates.latest(BuildConfig.VERSION_NAME, channel) }
                 mutable.value = UpdateState(visible = manual || release != null, release = release)
             } catch (e: CancellationException) { throw e }
               catch (e: Exception) { mutable.value = UpdateState(visible = manual, error = e.message ?: "检测更新失败") }

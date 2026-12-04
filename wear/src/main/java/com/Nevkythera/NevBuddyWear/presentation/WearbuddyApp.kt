@@ -2,6 +2,7 @@ package com.Nevkythera.NevBuddyWear.presentation
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import com.Nevkythera.NevBuddyWear.data.UpdateChannel
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -388,7 +389,8 @@ private class NavRenderHost(
                         1 -> ProjectsPage(actions = viewModel)
                         else -> SettingsPage(
                             actions = viewModel,
-                            onCheckUpdate = { updateModel?.check(true) },
+                            onCheckUpdate = { updateModel?.check(true, UpdateChannel.STABLE) },
+                            onCheckPrerelease = { updateModel?.check(true, UpdateChannel.PRERELEASE) },
                         )
                     }
                 }

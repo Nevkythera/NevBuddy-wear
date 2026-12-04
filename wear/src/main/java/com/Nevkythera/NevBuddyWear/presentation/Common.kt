@@ -5,7 +5,6 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -13,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -44,29 +45,26 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -728,7 +726,8 @@ fun StepsGroup(
  *
  * - 默认展开，展开/收起动画复用 [StepsGroup] 的箭头翻转 + 高度过渡；
  * - 正文用固定约 5 行高的文字滚动容器，默认定位在最底部，思考文本换行增长时实时跟随；
- * - 用户手动上下滑动自由查看时暂停跟随，此时容器下方出现「回到底部」图标按钮，点击恢复跟随。
+ * - 「回到底部」图标按钮常驻显示（避免随滚动状态反复重组），点击恢复跟随；
+ * - 只有用户手指直接按在文字容器上滑动才暂停跟随，滑动外层对话列表不影响其定位。
  */
 @Composable
 fun LiveThoughtCard(
@@ -742,50 +741,43 @@ fun LiveThoughtCard(
         rotation.animateTo(if (expanded) 180f else 0f, animationSpec = tween(300))
     }
 
-    // 逐字渐显：reveal 表示「已显现到第几个字符」（小数部分即边界字的 alpha）。
-    // 正文流式增长时，新到的字符按顺序从透明淡入；切换新一轮文本骤减时 snap 归位。
-    val reveal = remember { Animatable(0f) }
+    // 逐字渐显：head 是「已推进到的字符数」整数计数，可略微超过 text.length 以便末尾字最终稳定为不透明。
+    // 性能要点（修复卡顿/延迟）：
+    // - 不用逐帧 Animatable：固定 ~8 帧 × 40ms 追平，时长与字数解耦；帧数少、重组次数低。
+    // - 只渲染 head 之前的字符，未显现字符不进入 AnnotatedString / 不参与排版。
+    // - 仅末尾 fadeWindow 个字带阶梯 alpha，其余整段 append，Span 数量恒定。
+    val fadeWindow = 4
+    var head by remember { mutableStateOf(0) }
     LaunchedEffect(text) {
-        val target = text.length.toFloat()
-        when {
-            target < reveal.value -> reveal.snapTo(target)
-            target > reveal.value -> {
-                val delta = target - reveal.value
-                val duration = (delta * 18f).toInt().coerceIn(120, 1500)
-                reveal.animateTo(target, animationSpec = tween(duration, easing = LinearEasing))
-            }
+        val target = text.length + fadeWindow // 多推进 fadeWindow 让末尾字淡入后稳定为实色
+        if (target < head) {
+            head = target // 新一轮文本骤减：snap 归位
+            return@LaunchedEffect
+        }
+        val frames = 8
+        while (head < target) {
+            val step = maxOf(1, (target - head + frames - 1) / frames)
+            head = minOf(target, head + step)
+            delay(40)
         }
     }
 
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
-    // 是否跟随底部：默认跟随；用户抬起手指时若停在底部则恢复跟随，否则暂停自由查看。
+    // 是否跟随底部：默认跟随。仅当用户手指直接按在文字容器上时才评估暂停/恢复；
+    // 滑动外层对话列表不会触发该手势，文字容器定位保持不变。
     var followBottom by remember { mutableStateOf(true) }
-    val atBottom by remember {
-        derivedStateOf { scrollState.value >= scrollState.maxValue - 8 }
-    }
-    // 监听用户主动滚动：抬起（onPostScroll）时按当前位置决定是否恢复跟随。
-    // 与 TaskDetailScreen 的 followLatest 同款思路，避免用 pointerInput 误判自动滚动。
-    val scrollTracker = remember {
-        object : NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && consumed.y != 0f) {
-                    followBottom = scrollState.value >= scrollState.maxValue - 8
-                }
-                return Offset.Zero
-            }
-        }
-    }
 
-    // 思考文本增长时实时滚动到底部（仅在跟随模式下）。
+    // 思考文本增长时定位到底部（仅在跟随模式下）。用 scrollTo 而非 animateScrollTo，
+    // 避免持续滚动动画与逐字渐显的重组相互竞争造成卡顿。
     LaunchedEffect(text, expanded) {
-        if (expanded && followBottom) {
-            scrollState.animateScrollTo(scrollState.maxValue)
+        if (expanded && followBottom && scrollState.maxValue > 0) {
+            scrollState.scrollTo(scrollState.maxValue)
         }
     }
     // 展开瞬间也定位到底部。
     LaunchedEffect(expanded) {
-        if (expanded) scrollState.scrollTo(scrollState.maxValue)
+        if (expanded && scrollState.maxValue > 0) scrollState.scrollTo(scrollState.maxValue)
     }
 
     val cardShape = RoundedCornerShape(16.dp)
@@ -832,40 +824,48 @@ fun LiveThoughtCard(
                 enter = expandVertically(expandFrom = Alignment.Top),
                 exit = shrinkVertically(shrinkTowards = Alignment.Top),
             ) {
-                Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) {
+                Column(modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)) {
                     // 约 5 行高的文字滚动容器：固定高度 + verticalScroll。
+                    // pointerInput 只监听「手指直接按在文字容器上」的手势：按下/拖动时按当前
+                    // 位置评估是否跟随底部。滑动外层对话列表不会触发它，故文字容器定位保持不变。
+                    // 用 awaitPointerEvent 观察而不消耗事件，拖动仍交给 verticalScroll 正常处理。
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(110.dp)
-                            .nestedScroll(scrollTracker)
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    // 按在文字容器上即暂停跟随，允许自由查看；抬手时若停在底部则恢复。
+                                    followBottom = false
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.changes.none { it.pressed }) break
+                                    }
+                                    followBottom = scrollState.value >= scrollState.maxValue - 8
+                                }
+                            }
                             .verticalScroll(scrollState)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
                             .padding(8.dp)
                     ) {
-                        // 逐字符 alpha 渐显：已完全显现的字用正常前景色，边界字按小数部分
-                        // 调整颜色 alpha 渐入，未显现字 alpha=0。用三段 append 避免逐字 Span 开销。
-                        // 当前 Compose 版本的 SpanStyle 无公开 alpha 参数，改由 color.copy(alpha=) 实现。
+                        // 逐字 alpha 渐显渲染：只取 head 之前的「已显现」字符，未显现字不进入文本，
+                        // 不参与排版。alpha 按「距推进头 head 的距离」计算：刚显现的字最淡，
+                        // 随 head 继续推进逐渐变实（head 会多走 fadeWindow 让末尾字最终稳定为实色）。
+                        // 仅末尾 fadeWindow 个字带 Span，其余整段 append，Span 数量恒定。
                         val baseColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        val revealed = reveal.value
-                        val whole = revealed.toInt().coerceIn(0, text.length)
+                        val shown = head.coerceIn(0, text.length)
+                        val fadeStart = (head - fadeWindow).coerceAtLeast(0).coerceAtMost(shown)
                         val fadeText = buildAnnotatedString {
-                            if (whole > 0) append(text.substring(0, whole))
-                            if (whole < text.length) {
-                                val frac = revealed - whole
-                                if (frac > 0f) {
-                                    withStyle(SpanStyle(color = baseColor.copy(alpha = frac.coerceIn(0f, 1f)))) {
-                                        append(text[whole])
-                                    }
-                                    if (whole + 1 < text.length) {
-                                        withStyle(SpanStyle(color = baseColor.copy(alpha = 0f))) {
-                                            append(text.substring(whole + 1))
-                                        }
-                                    }
+                            if (fadeStart > 0) append(text.substring(0, fadeStart))
+                            for (i in fadeStart until shown) {
+                                val alpha = ((head - i).toFloat() / fadeWindow.toFloat()).coerceIn(0f, 1f)
+                                if (alpha >= 1f) {
+                                    append(text[i])
                                 } else {
-                                    withStyle(SpanStyle(color = baseColor.copy(alpha = 0f))) {
-                                        append(text.substring(whole))
+                                    withStyle(SpanStyle(color = baseColor.copy(alpha = alpha))) {
+                                        append(text[i])
                                     }
                                 }
                             }
@@ -876,22 +876,22 @@ fun LiveThoughtCard(
                             color = baseColor
                         )
                     }
-                    // 自由查看（不在底部）时显示「回到底部」图标按钮。
-                    if (!atBottom) {
-                        Spacer(Modifier.height(4.dp))
-                        FilledTonalIconButton(
-                            onClick = {
-                                followBottom = true
-                                scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
-                            },
-                            modifier = Modifier.align(Alignment.CenterHorizontally).size(30.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = s.backToBottom,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                    // 「回到底部」按钮常驻显示：避免 atBottom derivedStateOf 随滚动反复重组。
+                    Spacer(Modifier.height(4.dp))
+                    FilledTonalIconButton(
+                        onClick = {
+                            followBottom = true
+                            if (scrollState.maxValue > 0) {
+                                scope.launch { scrollState.scrollTo(scrollState.maxValue) }
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.CenterHorizontally).size(30.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = s.backToBottom,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }

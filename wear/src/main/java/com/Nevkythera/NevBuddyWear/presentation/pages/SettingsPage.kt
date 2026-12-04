@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Vibration
@@ -69,15 +70,16 @@ import androidx.compose.runtime.collectAsState
 fun SettingsPage(
     actions: AppViewModel,
     modifier: Modifier = Modifier,
-    onCheckUpdate: () -> Unit = {}
+    onCheckUpdate: () -> Unit = {},
+    onCheckPrerelease: () -> Unit = {},
 ) {
     val state by actions.ui.collectAsState()
     LaunchedEffect(state.loggedIn) { if (state.loggedIn) actions.loadCheckinIfNeeded() }
-    SettingsContent(state, actions, modifier, onCheckUpdate)
+    SettingsContent(state, actions, modifier, onCheckUpdate, onCheckPrerelease)
 }
 
 @Composable
-internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Modifier = Modifier, onCheckUpdate: () -> Unit = {}) {
+internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Modifier = Modifier, onCheckUpdate: () -> Unit = {}, onCheckPrerelease: () -> Unit = {}) {
     val s = LocalStrings.current
     val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
@@ -194,7 +196,8 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                 item { SettingRow(s.growthPlan, actions::openGrowthPlan, icon = Icons.Rounded.School) }
 
             }
-            item { SettingRow(if (state.language == "zh") "检测更新" else "Check for updates", onCheckUpdate, icon = Icons.Rounded.SystemUpdate) }
+            item { SettingRow(s.checkUpdate, onCheckUpdate, icon = Icons.Rounded.SystemUpdate) }
+            item { SettingRow(s.checkPrerelease, onCheckPrerelease, icon = Icons.Rounded.Science) }
             // 留出间隔，文字在圆弧按钮内上下居中；未登录也可查看关于。
             item {
                 FilledTonalButton(

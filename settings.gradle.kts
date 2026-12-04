@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Wearbuddy"
+rootProject.name = "NevBuddy"
 include(":wear")
  

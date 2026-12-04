@@ -43,10 +43,10 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > keystore/wearbuddy-release.jks
       - name: Test and build signed Release with R8
         env:
-          WEARBUDDY_STORE_FILE: keystore/wearbuddy-release.jks
-          WEARBUDDY_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          WEARBUDDY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          WEARBUDDY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          NEVBUDDY_STORE_FILE: keystore/wearbuddy-release.jks
+          NEVBUDDY_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          NEVBUDDY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NEVBUDDY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash ./gradlew :wear:testDebugUnitTest :wear:assembleRelease --console=plain
       - name: Verify and prepare assets
         run: |
@@ -62,9 +62,9 @@ jobs:
               exit 0
             fi
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft --title "Wearbuddy $RELEASE_TAG" --notes-file "docs/releases/${RELEASE_TAG#v}.md"
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "NevBuddy $RELEASE_TAG" --notes-file "docs/releases/${RELEASE_TAG#v}.md"
           fi
-          gh release upload "$RELEASE_TAG" "dist/Wearbuddy-$RELEASE_TAG-release.apk" dist/SHA256SUMS --clobber
+          gh release upload "$RELEASE_TAG" "dist/NevBuddy-$RELEASE_TAG-release.apk" dist/SHA256SUMS --clobber
           gh release edit "$RELEASE_TAG" --draft=false --latest
       - uses: actions/upload-artifact@v4
         with:

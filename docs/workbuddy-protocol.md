@@ -6,7 +6,7 @@ The app referenced `main-WwHVMzJn.js` from asset build
 No authenticated account requests were used for this inspection.
 
 - The model API preserves the `credits` display string, such as `x0.21`.
-  Wearbuddy shows this string next to the model name, without guessing a multiplier.
+  NevBuddy shows this string next to the model name, without guessing a multiplier.
 - ACP uses an SSE GET with `Acp-Connection-Id` and optionally `acp-session-token`.
   JSON-RPC responses and notifications can also be returned on the POST response stream.
 - Initialize with `protocolVersion: 1`; attach/load a session before prompting.
@@ -39,13 +39,13 @@ reader for sandbox workspace files. Workspace paths retain `/workspace/` and
 are checked for traversal after decoding, including double encoded traversal.
 
 The public client's ordinary ACP transport still opens an SSE GET before
-initializing and loading the session. Wearbuddy now checks HTTP status and
+initializing and loading the session. NevBuddy now checks HTTP status and
 content type before reading the connection header, disables cached handshake
 responses, and makes up to three safe handshake attempts with renewed session
 credentials. Prompt RPCs are not automatically replayed.
 
 Account settings and cookie stores are bound to immutable profile IDs. Existing
-single-account preferences remain in `wearbuddy` (legacy profile). Adding an
+single-account preferences remain in `nevbuddy` (legacy profile). Adding an
 account uses a separate pending profile and does not activate it until login
 succeeds. Old UI jobs and repository links are closed when switching accounts.
 Preview cache keys include the conversation; saved files also use profile
@@ -93,11 +93,11 @@ AgentOS hosts in the recovered expressions also use `49983-` with
 `ap-beijing`, `ap-shanghai`, `ap-guangzhou` or `ap-chongqing` and
 `agentos-run.net` / `tencentags.com`.
 
-The Wearbuddy correction accepts both path roots, resolves these endpoint
+The NevBuddy correction accepts both path roots, resolves these endpoint
 aliases, removes the injected username from reads, and refreshes the session
 once after 401/403/404. It keeps COS presigning for object-storage attachments,
 but does not submit a known sandbox path as an object key after a gateway error.
-The bounded status retry is Wearbuddy recovery behavior, not a claim that the
+The bounded status retry is NevBuddy recovery behavior, not a claim that the
 official app uses precisely the same retry policy.
 
 Directory browsing does not resend a successful empty JSON object using a
@@ -137,7 +137,7 @@ live session into two independent channels:
   probes `supportsSessionResume()` and falls back to `session/load` when the
   server/connection does not support resume.
 
-Wearbuddy's cold-start path now mirrors this: `downloadHistorySnapshot()` fetches
+NevBuddy's cold-start path now mirrors this: `downloadHistorySnapshot()` fetches
 and reduces the JSONL, `AcpEvents.seedFromJsonl()` seeds the reducer, and
 `initializeWithResume()` binds via `session/resume` with an automatic
 `session/load` fallback. Any failure in the direct-download path falls back to
@@ -172,7 +172,7 @@ sessionId: e.session_id || e.sessionId;
 projectId: e.project_id || e.projectId || e.manifest?.projectId;
 ```
 
-The old Wearbuddy code used the console `conversationId` for **both** the file
+The old NevBuddy code used the console `conversationId` for **both** the file
 name and `runtime_id`, and never parsed `session_id`/`runtime_id`/`project_id`.
 Because the ACP session id and the console conversation id can differ, the
 server could not find `${conversationId}.jsonl` and returned `file not found`,

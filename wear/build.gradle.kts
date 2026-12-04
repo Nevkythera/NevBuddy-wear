@@ -10,18 +10,18 @@ val releaseSigning = Properties().apply {
     if (propertiesFile.exists()) propertiesFile.inputStream().use { load(it) }
 }
 fun signingValue(name: String): String =
-    providers.environmentVariable("WEARBUDDY_" + name.replace(Regex("([a-z])([A-Z])"), "$1_$2").uppercase())
+    providers.environmentVariable("NEVBUDDY_" + name.replace(Regex("([a-z])([A-Z])"), "$1_$2").uppercase())
         .orNull ?: releaseSigning.getProperty(name).orEmpty()
 
 android {
-    namespace = "com.wear.wearbuddy"
+    namespace = "com.Nevkythera.NevBuddyWear"
     compileSdk = 37
     // 依赖库（Compose 1.13 等）要求 compileSdk >= 37.1；本地已装 platform 37.1。
     compileSdkMinor = 1
 
     defaultConfig {
-        applicationId = "com.wear.wearbuddy"
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"Oride-it/Wearbuddy\"")
+        applicationId = "com.Nevkythera.NevBuddyWear"
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"Nevkythera/NevBuddy\"")
         // Android 8.0 = API 26
         minSdk = 26
         targetSdk = 37

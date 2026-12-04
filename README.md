@@ -1,13 +1,13 @@
-# Wearbuddy
-
-> **Fork 声明**：本仓库是 [Nevkythera/Wearbuddy](https://github.com/Nevkythera/Wearbuddy)，
-> 由上游主项目 [Oride-it/Wearbuddy](https://github.com/Oride-it/Wearbuddy) Fork 而来。
-> 主项目是独立运行在 Wear OS 上的 WorkBuddy 官方客户端；本 Fork 在主项目基础上做了二次开发
-> （会话同步逻辑回归官方语义、渲染轮数窗口、对话折叠、Markdown 富文本、Neva 导航/动画与
-> 退出动画、OOM 防护等）。本 Fork 独立维护，不代表主项目官方立场，也不向上游提交合并请求。
-> 上游的原始实现与版权归主项目作者所有，本 Fork 遵循主项目的 MIT 许可证。
+# NevBuddy
 
 独立运行在 Wear OS 上的 WorkBuddy 客户端，使用官方 Wear Compose Material 3 / Material 3 Expressive 组件。
+
+> **独立项目声明**：NevBuddy 是一个由社区开发者独立维护的 Wear OS 客户端项目，最初基于
+> [Oride-it/Wearbuddy](https://github.com/Oride-it/Wearbuddy) 二次开发而来，现已作为独立项目单独维护。
+> 相对于来源项目，NevBuddy 在会话同步语义、渲染轮数窗口、对话折叠、Markdown 富文本、
+> Neva 导航/动画与退出动画、OOM 防护等方面做了大量改造，并使用独立的应用名与包名
+> （`com.Nevkythera.NevBuddyWear`）。NevBuddy 不代表来源项目官方立场，也不向其提交合并请求；
+> 来源项目的原始实现与版权归原作者所有，本项目遵循 MIT 许可证。
 
 ## 功能
 
@@ -18,7 +18,7 @@
 
 ## 安装
 
-从本仓库 Releases 下载名称为 `Wearbuddy-v版本号-release.apk` 的正式安装包。
+从本仓库 Releases 下载名称为 `NevBuddy-v版本号-release.apk` 的正式安装包。
 首次安装含更新功能的版本后，后续正式版本可通过应用启动检查或“我的 → 检测更新”获取。
 下载包会验证 SHA-256、包名、版本和签名；Android 仍会要求用户确认安装。
 部分 Wear OS 设备没有系统安装器或未知来源授权页面，此时需要通过 ADB 安装。
@@ -32,7 +32,7 @@
 ```
 
 正式版使用 `keystore.properties.example` 中的字段配置本机 `keystore.properties`，或设置对应的
-`WEARBUDDY_STORE_FILE`、`WEARBUDDY_STORE_PASSWORD`、`WEARBUDDY_KEY_ALIAS`、`WEARBUDDY_KEY_PASSWORD` 环境变量。
+`NEVBUDDY_STORE_FILE`、`NEVBUDDY_STORE_PASSWORD`、`NEVBUDDY_KEY_ALIAS`、`NEVBUDDY_KEY_PASSWORD` 环境变量。
 
 ```sh
 ./gradlew :wear:testDebugUnitTest :wear:assembleRelease

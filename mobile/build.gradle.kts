@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "com.wear.wearbuddy"
+    namespace = "com.Nevkythera.NevBuddyWear"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.wear.wearbuddy"
+        applicationId = "com.Nevkythera.NevBuddyWear"
         minSdk = 30
         targetSdk = 37
         versionCode = 1

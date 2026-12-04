@@ -5,10 +5,12 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,13 +27,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Input
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -39,30 +44,43 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
@@ -265,7 +283,7 @@ fun InputBar(
             enabled = enabled
         ) {
             Icon(
-                Icons.AutoMirrored.Rounded.Input,
+                Icons.AutoMirrored.Rounded.Send,
                 contentDescription = LocalStrings.current.composeTitle,
                 modifier = Modifier.size(22.dp)
             )
@@ -362,8 +380,9 @@ fun MessageBubble(
 }
 
 /**
- * 工具调用条目（学官方移动端的执行日志样式）：
- * 左侧扳手图标，中间等宽字体的工具名 / 命令，右侧执行状态（✓ / ✕ / 转圈）。
+ * 工具调用条目（agent 输出操作卡片）：
+ * 单行显示——左侧扳手图标 + 等宽工具名/命令（超出省略），右侧执行状态（✓ / ✕ / 转圈）
+ * 与「>」箭头。点击整行弹出 Dialog 查看完整操作内容（命令全文 + 状态）；长按复制全文。
  */
 @Composable
 private fun ToolCallRow(
@@ -373,16 +392,18 @@ private fun ToolCallRow(
 ) {
     val label = text.substringBefore('\n')
     val mark = if (text.contains('\n')) text.substringAfter('\n') else ""
+    var showDetail by remember { mutableStateOf(false) }
+
     Row(
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
-                onClick = {},
+                onClick = { showDetail = true },
                 onLongClickLabel = LocalStrings.current.copyTextLabel,
                 onLongClick = { copy(text) }
             )
-            .padding(horizontal = 6.dp, vertical = 3.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
         Icon(
             Icons.Rounded.Build,
@@ -397,9 +418,12 @@ private fun ToolCallRow(
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
             lineHeight = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
+        Spacer(Modifier.width(4.dp))
         when (mark) {
             "✓" -> Icon(
                 Icons.Rounded.Check,
@@ -418,6 +442,32 @@ private fun ToolCallRow(
                 strokeWidth = 2.dp
             )
         }
+        Spacer(Modifier.width(2.dp))
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            modifier = Modifier.size(13.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    // 点击查看完整操作：Dialog 展示命令全文与执行状态；确认按钮为图标按钮（无需文案）。
+    if (showDetail) {
+        AlertDialog(
+            visible = true,
+            onDismissRequest = { showDetail = false },
+            title = { Text(LocalStrings.current.operationDetail) },
+            text = {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            },
+            confirmButton = {
+                AlertDialogDefaults.ConfirmButton(onClick = { showDetail = false })
+            }
+        )
     }
 }
 
@@ -578,35 +628,66 @@ fun StepsGroup(
                     modifier = Modifier.size(14.dp),
                     tint = accent
                 )
-                // 摘要拆成两行：第一行步骤总数 / 正在做什么，第二行工具调用 + 思考数。
+                // 摘要拆成三行：① 步骤总数 / 正在做什么 ② 工具调用数 ③ 思考数（过程说明并入第三行）。
                 Column(modifier = Modifier.weight(1f)) {
+                    // 第一行「正在做什么 / 步骤数」超宽时跑马灯滚动，保证长操作名完整可读。
                     Text(
                         label,
                         style = MaterialTheme.typography.labelSmall,
                         color = accent,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.basicMarquee()
                     )
                     val toolsText = if (facts.tools > 0) "${facts.tools} 次工具调用" else ""
-                    val thoughtsText = if (facts.thoughts > 0) "${facts.thoughts} 段思考" else ""
-                    val notesText = if (facts.notes > 0) "${facts.notes} 段过程说明" else ""
-                    val secondLine = listOf(toolsText, thoughtsText, notesText)
-                        .filter { it.isNotEmpty() }.joinToString(" · ")
-                        .ifEmpty { "过程" }
-                    Text(
-                        secondLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val thoughtsText = buildString {
+                        if (facts.thoughts > 0) append("${facts.thoughts} 段思考")
+                        if (facts.notes > 0) {
+                            if (isNotEmpty()) append(" · ")
+                            append("${facts.notes} 段过程说明")
+                        }
+                    }
+                    if (toolsText.isNotEmpty()) {
+                        Text(
+                            toolsText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (thoughtsText.isNotEmpty()) {
+                        Text(
+                            thoughtsText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (toolsText.isEmpty()) {
+                        // 无工具、无思考时保留一行占位，避免折叠卡片塌成一行标题。
+                        Text(
+                            "过程",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
-                // 右侧圆环指示器强调工具调用等运行状态：
-                // 运行中走不确定态持续转动；否则按已完成/总数显示确定进度。
-                if (facts.running) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 3.dp)
-                } else if (facts.tools > 0) {
-                    CircularProgressIndicator(
+                // 右侧状态指示器：
+                // - 运行中：不确定态持续转动；
+                // - 全部工具成功完成且无失败（toolsDone == tools）：显示「✓」，不再显示满圈进度环；
+                // - 其余：按已完成/总数显示确定进度。
+                when {
+                    facts.running -> CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp), strokeWidth = 3.dp
+                    )
+                    facts.tools > 0 && !facts.failed && facts.toolsDone >= facts.tools -> Icon(
+                        Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    facts.tools > 0 -> CircularProgressIndicator(
                         progress = { facts.toolsDone.toFloat() / facts.tools.toFloat() },
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 3.dp
@@ -634,6 +715,183 @@ fun StepsGroup(
                     }
                     page.rows.forEach { step ->
                         MessageBubble(step, showThoughts = showThoughts)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 实时思考卡片：整轮折叠 + 开启「显示实时思考过程」时，把最新一轮正在产出的深度思考
+ * 从折叠组领出，作为会话底部的独立卡片。
+ *
+ * - 默认展开，展开/收起动画复用 [StepsGroup] 的箭头翻转 + 高度过渡；
+ * - 正文用固定约 5 行高的文字滚动容器，默认定位在最底部，思考文本换行增长时实时跟随；
+ * - 用户手动上下滑动自由查看时暂停跟随，此时容器下方出现「回到底部」图标按钮，点击恢复跟随。
+ */
+@Composable
+fun LiveThoughtCard(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val s = LocalStrings.current
+    var expanded by rememberSaveable { mutableStateOf(true) }
+    val rotation = remember { Animatable(0f) }
+    LaunchedEffect(expanded) {
+        rotation.animateTo(if (expanded) 180f else 0f, animationSpec = tween(300))
+    }
+
+    // 逐字渐显：reveal 表示「已显现到第几个字符」（小数部分即边界字的 alpha）。
+    // 正文流式增长时，新到的字符按顺序从透明淡入；切换新一轮文本骤减时 snap 归位。
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(text) {
+        val target = text.length.toFloat()
+        when {
+            target < reveal.value -> reveal.snapTo(target)
+            target > reveal.value -> {
+                val delta = target - reveal.value
+                val duration = (delta * 18f).toInt().coerceIn(120, 1500)
+                reveal.animateTo(target, animationSpec = tween(duration, easing = LinearEasing))
+            }
+        }
+    }
+
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    // 是否跟随底部：默认跟随；用户抬起手指时若停在底部则恢复跟随，否则暂停自由查看。
+    var followBottom by remember { mutableStateOf(true) }
+    val atBottom by remember {
+        derivedStateOf { scrollState.value >= scrollState.maxValue - 8 }
+    }
+    // 监听用户主动滚动：抬起（onPostScroll）时按当前位置决定是否恢复跟随。
+    // 与 TaskDetailScreen 的 followLatest 同款思路，避免用 pointerInput 误判自动滚动。
+    val scrollTracker = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && consumed.y != 0f) {
+                    followBottom = scrollState.value >= scrollState.maxValue - 8
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    // 思考文本增长时实时滚动到底部（仅在跟随模式下）。
+    LaunchedEffect(text, expanded) {
+        if (expanded && followBottom) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+    // 展开瞬间也定位到底部。
+    LaunchedEffect(expanded) {
+        if (expanded) scrollState.scrollTo(scrollState.maxValue)
+    }
+
+    val cardShape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        Column {
+            // 标题行：与 StepsGroup 同款布局，点击整行展开/收起。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = rotation.value },
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Icon(
+                    Icons.Rounded.Psychology,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    s.liveThoughtTitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                modifier = Modifier.fillMaxWidth(),
+                enter = expandVertically(expandFrom = Alignment.Top),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top),
+            ) {
+                Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) {
+                    // 约 5 行高的文字滚动容器：固定高度 + verticalScroll。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(110.dp)
+                            .nestedScroll(scrollTracker)
+                            .verticalScroll(scrollState)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(8.dp)
+                    ) {
+                        // 逐字符 alpha 渐显：已完全显现的字用正常前景色，边界字按小数部分
+                        // 调整颜色 alpha 渐入，未显现字 alpha=0。用三段 append 避免逐字 Span 开销。
+                        // 当前 Compose 版本的 SpanStyle 无公开 alpha 参数，改由 color.copy(alpha=) 实现。
+                        val baseColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        val revealed = reveal.value
+                        val whole = revealed.toInt().coerceIn(0, text.length)
+                        val fadeText = buildAnnotatedString {
+                            if (whole > 0) append(text.substring(0, whole))
+                            if (whole < text.length) {
+                                val frac = revealed - whole
+                                if (frac > 0f) {
+                                    withStyle(SpanStyle(color = baseColor.copy(alpha = frac.coerceIn(0f, 1f)))) {
+                                        append(text[whole])
+                                    }
+                                    if (whole + 1 < text.length) {
+                                        withStyle(SpanStyle(color = baseColor.copy(alpha = 0f))) {
+                                            append(text.substring(whole + 1))
+                                        }
+                                    }
+                                } else {
+                                    withStyle(SpanStyle(color = baseColor.copy(alpha = 0f))) {
+                                        append(text.substring(whole))
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            fadeText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = baseColor
+                        )
+                    }
+                    // 自由查看（不在底部）时显示「回到底部」图标按钮。
+                    if (!atBottom) {
+                        Spacer(Modifier.height(4.dp))
+                        FilledTonalIconButton(
+                            onClick = {
+                                followBottom = true
+                                scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
+                            },
+                            modifier = Modifier.align(Alignment.CenterHorizontally).size(30.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = s.backToBottom,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }

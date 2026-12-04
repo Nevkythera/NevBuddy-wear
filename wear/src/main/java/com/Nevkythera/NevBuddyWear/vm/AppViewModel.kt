@@ -179,6 +179,8 @@ data class UiState(
     val foldMode: FoldMode = FoldMode.WHOLE,
     val collapseSteps: Boolean = true,
     val showThoughts: Boolean = false,
+    /** 显示实时思考过程（仅整轮折叠生效）：把最新一轮的深度思考领出到会话底部卡片。 */
+    val liveThought: Boolean = true,
     /** 滚动容器平铺：方屏时列表卡片不做缩放（圆屏恒不生效，由 MainActivity 计算）。 */
     val flatList: Boolean = true,
     /** 一次渲染多少轮对话（0=全部）：只裁显示窗口，不影响缓存与回放。 */
@@ -219,6 +221,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             foldMode = FoldMode.of(settings.foldMode),
             collapseSteps = settings.collapseSteps,
             showThoughts = settings.showThoughts,
+            liveThought = settings.liveThought,
             flatList = settings.flatList,
             historyTurns = settings.historyTurns,
             projects = projectStore.load()
@@ -1172,6 +1175,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setShowThoughts(show: Boolean) {
         settings.showThoughts = show
         _ui.update { it.copy(showThoughts = show) }
+    }
+
+    /** 显示实时思考过程开关（仅整轮折叠生效）。 */
+    fun setLiveThought(show: Boolean) {
+        settings.liveThought = show
+        _ui.update { it.copy(liveThought = show) }
     }
 
     /** 手动展开/收起某条折叠组：只影响当前会话的这一条。 */

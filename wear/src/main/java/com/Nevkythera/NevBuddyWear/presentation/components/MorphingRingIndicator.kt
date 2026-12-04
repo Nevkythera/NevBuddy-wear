@@ -57,7 +57,7 @@ import kotlin.math.sqrt
  * - 用官方 DashPathEffect 沿闭合路径裁切（phase=-tailDist），形变帧上绝不产生横跨形状的乱线。
  *
  * @param diameter 直径；默认 48.dp（对齐 APK / Wear M3 标准），全应用统一用此值
- * @param strokeWidth 描边宽度；null（默认）时按直径 8% 计算
+ * @param strokeWidth 描边宽度；null（默认）时按直径 8% 计算（描边随直径等比加粗）
  */
 @Composable
 fun MorphingRingIndicator(

@@ -79,6 +79,54 @@ class MarkdownTest {
     }
 
     @Test
+    fun `table parsed with header rows and alignments`() {
+        val md = """
+            | 名称 | 数值 | 备注 |
+            | --- | :---: | ---: |
+            | A | 1 | 左 |
+            | B | 2 | 右 |
+        """.trimIndent()
+        val blocks = MarkdownParser.parse(md)
+        assertEquals(1, blocks.size)
+        val table = blocks[0] as MdBlock.Table
+        assertEquals(listOf("名称", "数值", "备注"), table.header)
+        assertEquals(2, table.rows.size)
+        assertEquals(listOf("A", "1", "左"), table.rows[0])
+        assertEquals(MdBlock.Table.Align.CENTER, table.alignments[1])
+        assertEquals(MdBlock.Table.Align.RIGHT, table.alignments[2])
+    }
+
+    @Test
+    fun `table without leading and trailing pipes`() {
+        val md = "a | b\n--- | ---\n1 | 2"
+        val blocks = MarkdownParser.parse(md)
+        assertEquals(1, blocks.size)
+        val table = blocks[0] as MdBlock.Table
+        assertEquals(listOf("a", "b"), table.header)
+        assertEquals(listOf("1", "2"), table.rows[0])
+    }
+
+    @Test
+    fun `inline italic strikethrough and link`() {
+        val spans = MarkdownParser.parseInline("*i* ~~s~~ [label](http://x) _u_")
+        // 各富文本片段之间的空格会单独成 Text 段，按类型过滤后断言，避免依赖具体索引。
+        assertEquals("i", spans.filterIsInstance<MdSpan.Italic>()[0].text)
+        assertEquals("s", spans.filterIsInstance<MdSpan.Strikethrough>()[0].text)
+        val link = spans.filterIsInstance<MdSpan.Link>()[0]
+        assertEquals("label", link.text)
+        assertEquals("http://x", link.url)
+        assertEquals("u", spans.filterIsInstance<MdSpan.Italic>()[1].text)
+    }
+
+    @Test
+    fun `task list bullet markers`() {
+        val blocks = MarkdownParser.parse("- [x] done\n- [ ] todo")
+        assertEquals(2, blocks.size)
+        assertEquals("☑ done", (blocks[0] as MdBlock.Bullet).text)
+        assertEquals("☐ todo", (blocks[1] as MdBlock.Bullet).text)
+    }
+
+    @Test
     fun `mixed tool text falls back to paragraphs`() {
         val blocks = MarkdownParser.parse("正在读取文件\nrandom: not a list\n仍然正常")
         // 连续普通行合并成一个段落（内含 3 行），不识别为任何特殊块。

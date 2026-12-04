@@ -152,6 +152,14 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         get() = prefs.getBoolean(KEY_SHOW_THOUGHTS, false)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_THOUGHTS, value).apply()
 
+    /**
+     * 显示实时思考过程（仅整轮折叠生效，默认开）：把最新一轮正在产出的深度思考文本
+     * 从折叠组领出，作为会话底部的实时思考卡片展示。
+     */
+    var liveThought: Boolean
+        get() = prefs.getBoolean(KEY_LIVE_THOUGHT, true)
+        set(value) = prefs.edit().putBoolean(KEY_LIVE_THOUGHT, value).apply()
+
     /** 滚动容器平铺：默认开启，仅方屏时生效——列表卡片不做缩放/淡出。 */
     var flatList: Boolean
         get() = prefs.getBoolean(KEY_FLAT_LIST, true)
@@ -270,6 +278,7 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         private const val KEY_FOLD_MODE = "fold_mode"
         private const val KEY_COLLAPSE_STEPS = "collapse_steps"
         private const val KEY_SHOW_THOUGHTS = "show_thoughts"
+        private const val KEY_LIVE_THOUGHT = "live_thought"
         private const val KEY_FLAT_LIST = "flat_list"
         private const val KEY_HISTORY_TURNS = "history_turns"
         private const val KEY_CLOUD_CACHE_ENABLED = "cloud_cache_enabled"

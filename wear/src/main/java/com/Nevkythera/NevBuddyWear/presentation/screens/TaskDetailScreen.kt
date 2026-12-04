@@ -75,6 +75,7 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
 import com.Nevkythera.NevBuddyWear.data.ChatItem
+import com.Nevkythera.NevBuddyWear.data.FoldMode
 import com.Nevkythera.NevBuddyWear.data.TaskStatus
 import com.Nevkythera.NevBuddyWear.data.projectTimeline
 import com.Nevkythera.NevBuddyWear.data.countTimelineTurns
@@ -85,6 +86,7 @@ import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import com.Nevkythera.NevBuddyWear.presentation.components.nevaShimmer
 import com.Nevkythera.NevBuddyWear.presentation.components.nevaShimmerBehindContent
 import com.Nevkythera.NevBuddyWear.presentation.InputBar
+import com.Nevkythera.NevBuddyWear.presentation.LiveThoughtCard
 import com.Nevkythera.NevBuddyWear.presentation.LocalStrings
 import com.Nevkythera.NevBuddyWear.presentation.MessageBubble
 import com.Nevkythera.NevBuddyWear.presentation.rememberClickHaptic
@@ -244,8 +246,14 @@ private fun ConversationPage(
     val effectiveTurns = if (state.historyTurns <= 0) 0 else state.historyTurns + extraTurns
     val totalTurns = remember(state.history) { countTimelineTurns(state.history) }
     val hasEarlier = effectiveTurns > 0 && totalTurns > effectiveTurns
-    val timeline = remember(state.history, state.foldMode, effectiveTurns) {
-        projectTimeline(state.history, state.foldMode, recentTurns = effectiveTurns)
+    // 实时思考领出：仅整轮折叠 + 开关开启 + 会话执行中才生效，把最新一轮深度思考领出到底部卡片。
+    val showLiveThought = state.foldMode == FoldMode.WHOLE && state.liveThought &&
+        task.status == TaskStatus.WORKING
+    val timeline = remember(state.history, state.foldMode, effectiveTurns, showLiveThought) {
+        projectTimeline(
+            state.history, state.foldMode, recentTurns = effectiveTurns,
+            liveThought = showLiveThought,
+        )
     }
     // 渲染窗口诊断：定位「设了 2 轮却显示几十轮」。record 到同步诊断日志，随会话切换/窗口变化刷新。
     androidx.compose.runtime.LaunchedEffect(state.activeTaskId, state.historyTurns, extraTurns, effectiveTurns, totalTurns, timeline.size) {
@@ -386,6 +394,8 @@ private fun ConversationPage(
                                 onToggle = { actions.toggleSteps(item.key, !expanded) }
                             )
                         }
+                        // 从折叠组领出的最新一轮实时思考：作为 timeline 末项出现在页面最底部。
+                        is ChatItem.LiveThought -> LiveThoughtCard(item.text)
                     }
                 }
                 // 追问等待云端回复：正在执行中的卡片，铺 Neva 微光（亮带在内容之下）。
@@ -634,7 +644,7 @@ private fun ControlPage(
 /**
  * 单个会话异步加载态（照搬 Neva 的微光 + 定制变形圆环）：
  * - 300ms 淡入；不透明背景盖住会话内容区，整屏铺 nevaShimmer 微光（全局时钟同步）；
- * - 圆心是 Neva 定制变形圆环（MorphingRingIndicator，直径 22.dp 跟随原项目指示器）；
+ * - 圆心是 Neva 定制变形圆环（MorphingRingIndicator，直径 33.dp，较原项目放大 1/2、描边同比加粗）；
  * - 圆环下方叠 CloudBuddy 语义的「已收到 N 条」进度——API(session/load) 不下发总数，
  *   故与 CloudBuddy 一致只报已收到条数，不显示分母。
  * 该层在分页宿主的绘制顺序中位于输入条 / 分页条之下，不会遮挡前端按钮。
@@ -665,7 +675,7 @@ private fun FullScreenLoadingOverlay(
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            MorphingRingIndicator(color = MaterialTheme.colorScheme.primary, diameter = 22.dp)
+            MorphingRingIndicator(color = MaterialTheme.colorScheme.primary, diameter = 33.dp)
             Spacer(Modifier.height(10.dp))
             Text(
                 text = if (received > 0) "已收到 $received 条" else "正在载入历史记录",
@@ -723,7 +733,7 @@ private fun IncrementalSyncOverlay(
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            MorphingRingIndicator(color = MaterialTheme.colorScheme.primary, diameter = 22.dp)
+            MorphingRingIndicator(color = MaterialTheme.colorScheme.primary, diameter = 33.dp)
             Spacer(Modifier.height(10.dp))
             Text(
                 text = if (received > 0) "已收到 $received 条" else "正在同步会话",

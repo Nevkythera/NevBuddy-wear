@@ -44,7 +44,8 @@ import com.Nevkythera.NevBuddyWear.vm.AppViewModel
  *
  * - 折叠方式：整轮折叠（WHOLE）/ 只折思考与工具（BODY）；
  * - 折叠中间步骤：全局开关，决定折叠组默认是否展开；
- * - 展开思考过程：思考分片默认展开还是折叠。
+ * - 展开思考过程：思考分片默认展开还是折叠；
+ * - 显示实时思考过程（仅整轮折叠时显示）：把最新一轮深度思考领出到会话底部卡片。
  * 全部全局生效，写入本机偏好并即时应用到所有会话。
  */
 @Composable
@@ -124,7 +125,24 @@ fun ConversationSettingsScreen(
                 )
             }
 
-            // 4. 一次渲染多少轮（只裁显示窗口，更早的点会话内「显示更早」再展开）
+            // 4. 显示实时思考过程（仅整轮折叠生效）：把最新一轮深度思考领出到底部卡片
+            if (state.foldMode == FoldMode.WHOLE) {
+                item {
+                    SwitchButton(
+                        checked = state.liveThought,
+                        onCheckedChange = actions::setLiveThought,
+                        label = { Text(s.liveThought, maxLines = 2) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = SwitchButtonDefaults.switchButtonColors(
+                            checkedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            checkedContentColor = MaterialTheme.colorScheme.onSurface,
+                            checkedSecondaryContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    )
+                }
+            }
+
+            // 5. 一次渲染多少轮（只裁显示窗口，更早的点会话内「显示更早」再展开）
             item {
                 SettingRow(
                     s.historyTurns,

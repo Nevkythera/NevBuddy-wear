@@ -53,6 +53,18 @@ sealed interface ChatItem {
     ) : ChatItem {
         override val key: String = if (ordinal == 0) "steps:$turn" else "steps:$turn:$ordinal"
     }
+
+    /**
+     * 从折叠组领出的「最新一轮实时思考」：整轮折叠且开启实时思考开关时，
+     * 把最新一轮正在产出的 THOUGHT 文本合并到这里，作为会话底部的独立卡片展示，
+     * 同时这些 THOUGHT 不再进入该轮的 [Steps]，避免重复。
+     */
+    data class LiveThought(
+        val turn: Int,
+        val text: String,
+    ) : ChatItem {
+        override val key: String = "live-thought:$turn"
+    }
 }
 
 /**
@@ -87,6 +99,11 @@ fun projectTimeline(
     messages: List<ChatMessage>,
     mode: FoldMode = FoldMode.WHOLE,
     recentTurns: Int = 0,
+    /**
+     * 是否把最新一轮的实时思考领出到 [ChatItem.LiveThought]。
+     * 仅整轮折叠 + 用户开启「显示实时思考过程」+ 会话执行中时才传 true。
+     */
+    liveThought: Boolean = false,
 ): List<ChatItem> {
     if (messages.isEmpty()) return emptyList()
     // 空白助手消息（流式刚起头的那一帧、或云端补的空分片）不占位，也不进步骤组。
@@ -116,12 +133,28 @@ fun projectTimeline(
     } else {
         grouped.toList()
     }
+    // 实时思考领出：仅整轮折叠时，把「最新一轮」的 THOUGHT 合并成一条 LiveThought 放到末尾，
+    // 并从该轮投影输入里剔除这些 THOUGHT，避免折叠组里重复出现。领出只作用于投影，不改真相源。
+    val liveTurn = if (liveThought && mode == FoldMode.WHOLE) selected.lastOrNull()?.first else null
+    val liveThoughtText = if (liveTurn != null) {
+        selected.last().second
+            .filter { it.message.role == ChatRole.THOUGHT && it.message.text.isNotBlank() }
+            .joinToString("\n") { it.message.text.trim() }
+    } else ""
+
     val items = mutableListOf<ChatItem>()
-    for ((_, turnMessages) in selected) {
+    for ((turn, turnMessages) in selected) {
+        // 最新一轮的 THOUGHT 已被领出，投影时不再放进折叠组。
+        val effective = if (turn == liveTurn) {
+            turnMessages.filter { it.message.role != ChatRole.THOUGHT }
+        } else turnMessages
         when (mode) {
-            FoldMode.WHOLE -> projectWholeTurn(turnMessages, items)
-            FoldMode.BODY -> projectBodyPreservingTurn(turnMessages, items)
+            FoldMode.WHOLE -> projectWholeTurn(effective, items)
+            FoldMode.BODY -> projectBodyPreservingTurn(effective, items)
         }
+    }
+    if (liveThoughtText.isNotBlank()) {
+        items += ChatItem.LiveThought(liveTurn!!, liveThoughtText)
     }
     return items
 }

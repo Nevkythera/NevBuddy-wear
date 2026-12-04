@@ -6,6 +6,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 interface LocalizedStrings {
     val copyTextLabel: String
     val copiedText: String
+    val operationDetail: String
     val previewHtml: String
     val appName: String
     // 三页
@@ -111,6 +112,9 @@ interface LocalizedStrings {
     val foldBody: String
     val collapseSteps: String
     val showThoughts: String
+    val liveThought: String
+    val liveThoughtTitle: String
+    val backToBottom: String
     val flatList: String
     val historyTurns: String
     val historyTurnsAll: String
@@ -173,6 +177,7 @@ interface LocalizedStrings {
     val sourceRepository: String
     val developerList: String
     val developerRole: String
+    val developerNote: String
     // 存储
     val storageTitle: String
     val storageCache: String
@@ -189,6 +194,7 @@ interface LocalizedStrings {
 private object ZhStrings : LocalizedStrings {
     override val copyTextLabel = "复制文字"
     override val copiedText = "已复制"
+    override val operationDetail = "操作详情"
     override val previewHtml = "网页预览"
     override val appName = "NevBuddy"
     override val tabTasks = "会话"
@@ -287,6 +293,9 @@ private object ZhStrings : LocalizedStrings {
     override val foldBody = "只折思考与工具"
     override val collapseSteps = "折叠中间步骤"
     override val showThoughts = "展开思考过程"
+    override val liveThought = "显示实时思考过程"
+    override val liveThoughtTitle = "实时思考"
+    override val backToBottom = "回到底部"
     override val flatList = "滚动容器平铺"
     override val historyTurns = "一次渲染多少轮"
     override val historyTurnsAll = "全部"
@@ -347,8 +356,9 @@ private object ZhStrings : LocalizedStrings {
             "你也可以浏览工作区、预览或下载任务生成的文件，把常用指令保存为项目，下次一键运行。"
     override val appLicense = "本项目采用 MIT 开源许可证。"
     override val sourceRepository = "项目地址"
-    override val developerList = "开发人员名单"
-    override val developerRole = "开发者"
+    override val developerList = "原项目作者"
+    override val developerRole = "原项目作者（Wearbuddy / Neva）"
+    override val developerNote = "Oride 是上游原项目的作者，并非本分支软件的作者。NevBuddy 分支由 Nevkythera 独立开发维护。"
     override val storageTitle = "存储空间"
     override val storageCache = "缓存"
     override val storageData = "数据"
@@ -363,6 +373,7 @@ private object ZhStrings : LocalizedStrings {
 private object EnStrings : LocalizedStrings {
     override val copyTextLabel = "Copy text"
     override val copiedText = "Copied"
+    override val operationDetail = "Operation detail"
     override val previewHtml = "Preview HTML"
     override val appName = "NevBuddy"
     override val tabTasks = "Chats"
@@ -461,6 +472,9 @@ private object EnStrings : LocalizedStrings {
     override val foldBody = "Fold thoughts & tools"
     override val collapseSteps = "Collapse intermediate steps"
     override val showThoughts = "Expand thoughts"
+    override val liveThought = "Show live thoughts"
+    override val liveThoughtTitle = "Live thoughts"
+    override val backToBottom = "Back to bottom"
     override val flatList = "Flat scroll container"
     override val historyTurns = "Turns rendered at once"
     override val historyTurnsAll = "All"
@@ -521,8 +535,9 @@ private object EnStrings : LocalizedStrings {
             "Browse the workspace, preview or download task files, and save frequent prompts as projects you can run with one tap."
     override val appLicense = "This project is released under the MIT License."
     override val sourceRepository = "Source repository"
-    override val developerList = "Developers"
-    override val developerRole = "Developer"
+    override val developerList = "Original project author"
+    override val developerRole = "Original project author (Wearbuddy / Neva)"
+    override val developerNote = "Oride is the author of the upstream original project, not of this branch. The NevBuddy branch is independently developed and maintained by Nevkythera."
     override val storageTitle = "Storage"
     override val storageCache = "Cache"
     override val storageData = "Data"

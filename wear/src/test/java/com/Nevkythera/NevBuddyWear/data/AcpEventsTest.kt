@@ -147,12 +147,12 @@ class AcpEventsTest {
         assertEquals(listOf(ChatMessage(ChatRole.USER, "hello world"), ChatMessage(ChatRole.ASSISTANT, "Hi")), events.snapshot().messages)
     }
 
-    @Test fun `reply language context is hidden from live and replayed user messages`() {
+    @Test fun `hidden prompt context is filtered from live and replayed user messages`() {
         val text = "用 Kotlin 写个例子"
         val blocks = JSONArray()
             .put(JSONObject().put("type", "text").put("text", text))
-            .put(JSONObject().put("type", "text").put("text", "Reply in Chinese")
-                .put("_meta", JSONObject().put("codebuddy.ai/hiddenPromptContext", "reply-language")))
+            .put(JSONObject().put("type", "text").put("text", "<attachment_sandbox_paths>secret</attachment_sandbox_paths>")
+                .put("_meta", JSONObject().put("codebuddy.ai/hiddenPromptContext", "attachment-sandbox-paths")))
         val message = chunk("user_message_chunk", text).apply {
             getJSONObject("params").getJSONObject("update").put("content", blocks)
         }

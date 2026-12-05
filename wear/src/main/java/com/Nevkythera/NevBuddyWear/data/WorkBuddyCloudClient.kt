@@ -497,14 +497,6 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         if (sandboxPaths.isNotEmpty()) {
             blocks.put(sandboxPathBlock(sandboxPaths, model))
         }
-        val fallbackLanguage = if (settings.language == CloudSettings.LANG_EN) "English" else "Simplified Chinese"
-        blocks.put(hiddenPromptBlock(
-            "Reply in the language of the user's latest request. Use Chinese for a request written in Chinese, " +
-                "even if it contains English technical terms or the earlier conversation is in English. " +
-                "Follow any language explicitly requested by the user. If the request's language is unclear, use $fallbackLanguage.",
-            model,
-            "reply-language"
-        ))
 
         val meta = JSONObject()
             .put("conversationId", session.conversationId)

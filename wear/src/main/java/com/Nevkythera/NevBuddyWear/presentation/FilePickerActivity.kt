@@ -32,6 +32,7 @@ import androidx.wear.compose.foundation.lazy.*
 import androidx.wear.compose.material3.*
 import com.Nevkythera.NevBuddyWear.data.CloudSettings
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
+import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import com.Nevkythera.NevBuddyWear.presentation.theme.NevBuddyTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -148,7 +149,7 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
         settingsUnavailable = true
     }
     BackHandler { goBack() }
-    ScreenScaffold(scrollState = state, contentPadding = PaddingValues(0.dp)) {
+    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = state, contentPadding = PaddingValues(0.dp)) {
         ShapeAwareScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize()
             .testTag(if (listing == null) "picker-loading" else "picker:${folder?.absolutePath.orEmpty()}"),
             verticalArrangement = Arrangement.spacedBy(6.dp),

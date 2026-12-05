@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
+import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.*
@@ -32,7 +33,7 @@ internal fun ConversationList(state: UiState, onNew: () -> Unit, onOpen: (String
     val s = LocalStrings.current
     val list = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
-    ScreenScaffold(scrollState = list, modifier = modifier, contentPadding = PaddingValues(0.dp),
+    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = list, modifier = modifier, contentPadding = PaddingValues(0.dp),
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(list) }) { padding ->
         ShapeAwareScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),

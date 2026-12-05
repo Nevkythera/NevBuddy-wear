@@ -196,6 +196,29 @@ data class UiState(
         get() = selectedModel.takeIf { it.isNotBlank() }
             ?.let { id -> models.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() } ?: id }
             ?: WorkBuddyCloudClient.DEFAULT_MODEL
+
+    companion object {
+        /**
+         * 从账号设置生成偏好字段。账号切换 / 登录重建状态时统一走这里，
+         * 避免手写字段漏项导致某些偏好被重置为默认值。
+         */
+        fun preferencesFrom(s: CloudSettings): UiState = UiState(
+            selectedModel = s.selectedModel,
+            themeColor = s.themeColor,
+            language = s.language,
+            displayScale = s.displayScale,
+            disableSwipeBack = s.disableSwipeBack,
+            screenShape = s.screenShape,
+            ttsEnabled = s.ttsEnabled,
+            hapticsEnabled = s.hapticsEnabled,
+            foldMode = FoldMode.of(s.foldMode),
+            collapseSteps = s.collapseSteps,
+            showThoughts = s.showThoughts,
+            liveThought = s.liveThought,
+            flatList = s.flatList,
+            historyTurns = s.historyTurns,
+        )
+    }
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -206,24 +229,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val projectStore = ProjectStore(app)
 
     private val _ui = MutableStateFlow(
-        UiState(
+        UiState.preferencesFrom(settings).copy(
             loggedIn = settings.isLoggedIn,
             nickname = settings.nickname,
             phone = settings.accountHint,
-            selectedModel = settings.selectedModel,
-            themeColor = settings.themeColor,
-            language = settings.language,
-            displayScale = settings.displayScale,
-            disableSwipeBack = settings.disableSwipeBack,
-            screenShape = settings.screenShape,
-            ttsEnabled = settings.ttsEnabled,
-            hapticsEnabled = settings.hapticsEnabled,
-            foldMode = FoldMode.of(settings.foldMode),
-            collapseSteps = settings.collapseSteps,
-            showThoughts = settings.showThoughts,
-            liveThought = settings.liveThought,
-            flatList = settings.flatList,
-            historyTurns = settings.historyTurns,
             projects = projectStore.load()
         )
     )
@@ -940,11 +949,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings = next
         accountStore.activate(next)
         prevStatus = emptyMap()
-        _ui.update { UiState(overlay = Overlay.Accounts, projects = projectStore.load(),
-            selectedModel = settings.selectedModel, themeColor = settings.themeColor,
-            language = settings.language, displayScale = settings.displayScale,
-            disableSwipeBack = settings.disableSwipeBack, screenShape = settings.screenShape,
-            ttsEnabled = settings.ttsEnabled, hapticsEnabled = settings.hapticsEnabled) }
+        _ui.update { UiState.preferencesFrom(settings).copy(
+            overlay = Overlay.Accounts, projects = projectStore.load()) }
         repo = buildRepo()
         bindRepo()
         if (settings.isLoggedIn) loadUsage() else openLogin()
@@ -1080,16 +1086,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             historyJob?.cancel()
             usageJob?.cancel()
             profileJob?.cancel()
-            _ui.update { UiState(themeColor = settings.themeColor, language = settings.language,
-                displayScale = settings.displayScale, disableSwipeBack = settings.disableSwipeBack,
-                screenShape = settings.screenShape,
-                ttsEnabled = settings.ttsEnabled,
-                hapticsEnabled = settings.hapticsEnabled, projects = projectStore.load()) }
-            candidate.themeColor = _ui.value.themeColor
-            candidate.language = _ui.value.language
-            candidate.displayScale = _ui.value.displayScale
-            candidate.disableSwipeBack = _ui.value.disableSwipeBack
-            candidate.screenShape = _ui.value.screenShape
+            // 新账号首次登录继承当前账号的全部偏好（含折叠设置），再由新账号各自持久化。
+            val inherited = UiState.preferencesFrom(settings)
+            _ui.update { inherited.copy(projects = projectStore.load()) }
+            candidate.themeColor = inherited.themeColor
+            candidate.language = inherited.language
+            candidate.displayScale = inherited.displayScale
+            candidate.disableSwipeBack = inherited.disableSwipeBack
+            candidate.screenShape = inherited.screenShape
+            candidate.ttsEnabled = inherited.ttsEnabled
+            candidate.hapticsEnabled = inherited.hapticsEnabled
+            candidate.foldMode = inherited.foldMode.key
+            candidate.collapseSteps = inherited.collapseSteps
+            candidate.showThoughts = inherited.showThoughts
+            candidate.liveThought = inherited.liveThought
+            candidate.flatList = inherited.flatList
+            candidate.historyTurns = inherited.historyTurns
             settings = candidate
             loginSettings = null
         }

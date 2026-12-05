@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
+import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AlertDialog
@@ -106,7 +107,7 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
         selected = null
     }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier,
+    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = listState, modifier = modifier,
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,

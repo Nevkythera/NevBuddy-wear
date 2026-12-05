@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
+import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
@@ -66,6 +67,7 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val repository = "https://github.com/${BuildConfig.UPDATE_REPOSITORY}"
 
     ScreenScaffold(
+        timeText = { ShapeAwareTimeText() },
         scrollState = listState,
         modifier = modifier,
         contentPadding = PaddingValues(0.dp),

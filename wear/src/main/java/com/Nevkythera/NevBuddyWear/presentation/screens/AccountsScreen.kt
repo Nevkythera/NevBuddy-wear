@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.*
 import androidx.wear.compose.material3.*
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
+import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator
 import com.Nevkythera.NevBuddyWear.presentation.components.SquareEdgeButton
 import com.Nevkythera.NevBuddyWear.presentation.plus
@@ -20,7 +21,7 @@ fun AccountsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val listState = rememberScalingLazyListState()
     val accounts = actions.savedAccounts()
     val zh = state.language == "zh"
-    ScreenScaffold(scrollState = listState, modifier = modifier,
+    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = listState, modifier = modifier,
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         edgeButton = {
             SquareEdgeButton(onClick = actions::addAccount) {

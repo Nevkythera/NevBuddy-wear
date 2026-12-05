@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
+import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator
+import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AlertDialog
@@ -31,15 +33,16 @@ import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
 import com.Nevkythera.NevBuddyWear.data.Project
 import com.Nevkythera.NevBuddyWear.presentation.EmptyHint
 import com.Nevkythera.NevBuddyWear.presentation.LocalStrings
+import com.Nevkythera.NevBuddyWear.presentation.plus
 import com.Nevkythera.NevBuddyWear.presentation.rememberClickHaptic
 import com.Nevkythera.NevBuddyWear.vm.AppViewModel
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 
 /**
  * 第 2 页：项目。顶部「添加项目」按钮，点开新建页（名称 + 命令）；
@@ -56,10 +59,17 @@ fun ProjectsPage(
     val haptic = rememberClickHaptic()
     var deleting by remember { mutableStateOf<Project?>(null) }
 
+    ScreenScaffold(
+        scrollState = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(0.dp),
+        timeText = { ShapeAwareTimeText() },
+        scrollIndicator = { ShapeAwareScrollIndicator(listState) },
+    ) { padding ->
     ShapeAwareScalingLazyColumn(
         state = listState,
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 40.dp)
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = padding + PaddingValues(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 40.dp)
     ) {
         item {
             ListHeader(
@@ -114,6 +124,7 @@ fun ProjectsPage(
                 )
             }
         }
+    }
     }
 
     deleting?.let { project ->

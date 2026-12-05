@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
+import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.compose.material.icons.Icons
@@ -62,7 +63,7 @@ fun WorkspaceScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val rotaryFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { rotaryFocus.requestFocus() }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp),
+    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp),
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) {
         ShapeAwareScalingLazyColumn(
             state = listState,

@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
+import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AlertDialog
@@ -71,6 +72,7 @@ fun AppSettingsScreen(
     var dialog by remember { mutableStateOf<String?>(null) }
 
     ScreenScaffold(
+        timeText = { ShapeAwareTimeText() },
         scrollState = listState,
         modifier = modifier,
         contentPadding = PaddingValues(0.dp),

@@ -255,6 +255,60 @@ class AcpEventsTest {
         assertEquals("report.md", events.snapshot().files.single().name)
     }
 
+    private fun usage(credit: Double, requestId: String, kind: String = "usage_update"): JSONObject {
+        val meta = JSONObject()
+            .put("codebuddy.ai/requestId", requestId)
+            .put("usage", JSONObject().put("credit", credit))
+        return JSONObject().put("method", "session/update").put("params", JSONObject()
+            .put("sessionId", "task").put("update", JSONObject()
+                .put("sessionUpdate", kind).put("used", 100).put("size", 32768).put("_meta", meta)))
+    }
+
+    @Test fun `usage credits settle onto the latest assistant message`() {
+        val events = AcpEvents("task")
+        events.beginTurn("hello")
+        events.accept(chunk("agent_message_chunk", "answer"), false)
+        assertTrue(events.accept(usage(1.5, "req-1"), false))
+        // 同一请求重复通知（逐 token + 轮末汇总）取最新值，不应累加。
+        events.accept(usage(1.75, "req-1"), false)
+        assertEquals(1.75, events.snapshot().messages.last().credits!!, 0.0001)
+        // 另一请求独立计入，求和。
+        events.accept(chunk("agent_message_chunk", "more", "task").apply {
+            getJSONObject("params").getJSONObject("update").put("_meta", JSONObject().put("codebuddy.ai/requestId", "req-2"))
+        }, false)
+        events.accept(usage(0.25, "req-2"), false)
+        assertEquals(2.0, events.snapshot().messages.last().credits!!, 0.0001)
+    }
+
+    @Test fun `credits are isolated per turn and survive replay`() {
+        val events = AcpEvents("task")
+        // 回放第一轮：无 beginTurn，靠 user_message_chunk 建立锚点。
+        events.accept(chunk("user_message_chunk", "q1"), true)
+        events.accept(chunk("agent_message_chunk", "a1"), true)
+        events.accept(usage(3.0, "r1"), true)
+        // 回放第二轮开始：结算上一轮后清空。
+        events.accept(chunk("user_message_chunk", "q2"), true)
+        events.accept(chunk("agent_message_chunk", "a2"), true)
+        events.accept(usage(4.0, "r2"), true)
+        val assistant = events.snapshot().messages.filter { it.role == ChatRole.ASSISTANT }
+        assertEquals(2, assistant.size)
+        assertEquals(3.0, assistant[0].credits!!, 0.0001)
+        assertEquals(4.0, assistant[1].credits!!, 0.0001)
+    }
+
+    @Test fun `requestCredits map is recognized when usage credit is absent`() {
+        val events = AcpEvents("task")
+        events.beginTurn("hi")
+        events.accept(chunk("agent_message_chunk", "ok"), false)
+        val meta = JSONObject().put("codebuddy.ai/requestId", "m-1")
+            .put("codebuddy.ai/requestCredits", JSONObject().put("m-1", 2.5))
+        val frame = JSONObject().put("method", "session/update").put("params", JSONObject()
+            .put("sessionId", "task").put("update", JSONObject()
+                .put("sessionUpdate", "usage_update").put("_meta", meta)))
+        assertTrue(events.accept(frame, false))
+        assertEquals(2.5, events.snapshot().messages.last().credits!!, 0.0001)
+    }
+
     @Test fun `SSE handles comments multiline data and trailing frames`() {
         val frames = mutableListOf<String>()
         val input = ": keepalive\r\n\r\nevent: message\r\ndata: {\r\ndata: \"id\":1}\r\n\r\ndata: {\"id\":2}"

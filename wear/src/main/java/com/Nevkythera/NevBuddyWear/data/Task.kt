@@ -40,7 +40,9 @@ enum class ChatRole { USER, ASSISTANT, THOUGHT, TOOL }
 
 data class ChatMessage(
     val role: ChatRole,
-    val text: String
+    val text: String,
+    /** 本轮助手输出消耗的积分（来自 ACP usage 通知）；仅 ASSISTANT 消息有值。 */
+    val credits: Double? = null
 )
 
 /** 云端可选模型。 */

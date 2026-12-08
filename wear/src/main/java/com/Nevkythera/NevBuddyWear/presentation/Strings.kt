@@ -6,6 +6,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 interface LocalizedStrings {
     val copyTextLabel: String
     val copiedText: String
+    /** 助手输出卡片右下角的本轮积分消耗前缀，后接精确到两位小数的点数与星空图标。 */
+    val creditsUsed: String
     val operationDetail: String
     val previewHtml: String
     val appName: String
@@ -196,6 +198,7 @@ interface LocalizedStrings {
 private object ZhStrings : LocalizedStrings {
     override val copyTextLabel = "复制文字"
     override val copiedText = "已复制"
+    override val creditsUsed = "已消耗"
     override val operationDetail = "操作详情"
     override val previewHtml = "网页预览"
     override val appName = "NevBuddy"
@@ -377,6 +380,7 @@ private object ZhStrings : LocalizedStrings {
 private object EnStrings : LocalizedStrings {
     override val copyTextLabel = "Copy text"
     override val copiedText = "Copied"
+    override val creditsUsed = "Used "
     override val operationDetail = "Operation detail"
     override val previewHtml = "Preview HTML"
     override val appName = "NevBuddy"

@@ -67,6 +67,11 @@ internal class AcpEvents(private val sessionId: String, private val conversation
     private var boundary = true
     private var expectedUserEcho: String? = null
     private val toolIndices = mutableMapOf<String, Int>()
+    /**
+     * 当前轮已收到的积分消耗，按 requestId 去重（同一请求的 usage 通知会多次到达、取最新值）。
+     * 新 USER 锚点出现时清空，结算到该轮最后一条 ASSISTANT 消息。
+     */
+    private val turnCredits = mutableMapOf<String, Double>()
     /** 累计收到/归约的消息与轮数（单调递增，不受窗口裁剪影响）——供回放进度显示。 */
     private var totalMessageCount = 0
     private var totalTurnCount = 0
@@ -152,13 +157,80 @@ internal class AcpEvents(private val sessionId: String, private val conversation
         resolvedAsks.clear()
         answeredRpcIds.clear()
         toolIndices.clear()
+        turnCredits.clear()
         boundary = true
         expectedUserEcho = null
         totalMessageCount = 0
         totalTurnCount = 0
     }
 
+    /** 把数字型 JSON 值安全转成 Double。 */
+    private fun num(value: Any?): Double? = when (value) {
+        is Number -> value.toDouble().takeIf { it.isFinite() }
+        is String -> value.toDoubleOrNull()?.takeIf { it.isFinite() }
+        else -> null
+    }
+
+    /**
+     * 从一条 ACP 更新的 _meta 中提取本请求的积分消耗。
+     * 服务端把同一路的 usage 通知发多次（逐 token / 轮末汇总），这里按 requestId 去重取最新值。
+     * 来源优先级对齐官方 web 端：
+     *   _meta.usage.credit → _meta["codebuddy.ai/rawResponse"].credit
+     *   → _meta["codebuddy.ai/requestCredits"][requestId] → update.cost.amount（非 USD）
+     */
+    private fun collectCredit(update: JSONObject, meta: JSONObject?) {
+        if (meta == null) return
+        val cb = meta.optJSONObject("codebuddy.ai")
+        val requestId = meta.optString("codebuddy.ai/requestId").takeIf { it.isNotBlank() }
+            ?: meta.optString("codebuddy.ai/messageId").takeIf { it.isNotBlank() }
+            ?: update.optString("requestId").takeIf { it.isNotBlank() }
+            ?: "turn"
+        var amount = num(meta.optJSONObject("usage")?.opt("credit"))
+        if (amount == null) amount = num(cb?.optJSONObject("rawResponse")?.opt("credit"))
+        if (amount == null) amount = creditFromMap(meta, requestId)
+        if (amount == null) {
+            val cost = update.optJSONObject("cost")
+            if (cost != null && !cost.optString("currency").equals("USD", ignoreCase = true)) {
+                amount = num(cost.opt("amount"))
+            }
+        }
+        if (amount == null || amount <= 0.0) return
+        turnCredits[requestId] = amount
+        settleCredits()
+    }
+
+    private fun creditFromMap(meta: JSONObject, requestId: String): Double? {
+        val map = meta.optJSONObject("codebuddy.ai/requestCredits")
+            ?: meta.optJSONObject("codebuddy.ai")?.optJSONObject("requestCredits")
+            ?: return null
+        num(map.opt(requestId))?.let { return it }
+        val values = map.keys().asSequence().mapNotNull { num(map.opt(it)) }.filter { it >= 0 }.toList()
+        return when (values.size) {
+            0 -> null
+            1 -> values[0]
+            else -> values.maxOrNull()
+        }
+    }
+
+    /** 把当前轮累计消耗写到该轮最后一条 ASSISTANT 消息（重复调用幂等）。 */
+    private fun settleCredits() {
+        if (turnCredits.isEmpty()) return
+        val total = turnCredits.values.sum()
+        if (total <= 0.0) return
+        val index = messages.indexOfLast { it.role == ChatRole.ASSISTANT }
+        if (index >= 0 && messages[index].credits != total) {
+            messages[index] = messages[index].copy(credits = total)
+        }
+    }
+
+    /** 新的一轮开始：先结算上一轮，再清空累计。 */
+    private fun beginNewTurnCredits() {
+        settleCredits()
+        turnCredits.clear()
+    }
+
     @Synchronized fun beginTurn(text: String) {
+        beginNewTurnCredits()
         status = TaskStatus.WORKING
         error = null
         ask = null
@@ -173,6 +245,7 @@ internal class AcpEvents(private val sessionId: String, private val conversation
     }
 
     @Synchronized fun finishTurn(result: JSONObject?, failure: JSONObject? = null) {
+        settleCredits()
         if (failure != null) {
             status = TaskStatus.FAILED
             error = failure.optString("message").ifBlank { "云端执行失败" }
@@ -256,6 +329,8 @@ internal class AcpEvents(private val sessionId: String, private val conversation
         val history = replaying || meta?.optString("codebuddy.ai/mode") == "history" ||
             cb?.optString("mode") == "history"
         if (meta?.optBoolean("codebuddy.ai/isSubAgent") == true || cb?.optBoolean("isSubAgent") == true) return false
+        // 采集本帧携带的积分消耗（usage_update / *_message_chunk 的 _meta 都可能带）。
+        collectCredit(update, meta)
         val role = when (kind) {
             "user_message_chunk" -> ChatRole.USER
             "agent_message_chunk", "assistant_message_chunk" -> ChatRole.ASSISTANT
@@ -280,16 +355,22 @@ internal class AcpEvents(private val sessionId: String, private val conversation
                 if (!boundary && last?.role == role) {
                     messages[messages.lastIndex] = last.copy(text = last.text + text)
                 } else {
+                    // 回放路径没有 beginTurn：遇到新的 USER 锚点时在这里结算上一轮并清空。
+                    if (role == ChatRole.USER) beginNewTurnCredits()
                     messages += ChatMessage(role, text)
                     totalMessageCount++
                     if (role == ChatRole.USER) totalTurnCount++
                     // 新消息追加后才可能越过窗口上限（同轮 text 追加不增加轮数，无需裁剪）。
                     trimToWindow()
                 }
+                // credit 可能早于助手文本到达，文本落地后再结算一次（幂等）。
+                if (role == ChatRole.ASSISTANT) settleCredits()
                 boundary = false
             }
             return true
         }
+        // 用量通知已被 collectCredit 消费：标记为已处理，避免上层当作无关帧。
+        if (kind == "usage_update") return true
         if (kind == "session_info_update") {
             val state = meta?.optString("codebuddy.ai/status")?.takeIf { it.isNotBlank() }
                 ?: cb?.optString("status")

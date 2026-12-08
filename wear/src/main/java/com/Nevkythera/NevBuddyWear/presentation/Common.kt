@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -365,7 +366,32 @@ fun MessageBubble(
                 // 助手输出走轻量 Markdown 渲染：标题/列表/引用/代码块识别成对应控件，
                 // 其余文本原样显示（宽松解析）。用户/思考/工具消息维持原纯文本样式。
                 if (message.role == ChatRole.ASSISTANT) {
-                    com.Nevkythera.NevBuddyWear.presentation.components.MarkdownText(message.text)
+                    Column {
+                        com.Nevkythera.NevBuddyWear.presentation.components.MarkdownText(message.text)
+                        // 本轮积分消耗：右下角弱化的「已消耗 X.XX ✦」，来自 ACP usage 通知。
+                        message.credits?.takeIf { it > 0 }?.let { credits ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    LocalStrings.current.creditsUsed + String.format(java.util.Locale.US, "%.2f", credits),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Icon(
+                                    Icons.Rounded.Stars,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(11.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 } else {
                     Text(
                         message.text,

@@ -369,7 +369,9 @@ fun MessageBubble(
                     Column {
                         com.Nevkythera.NevBuddyWear.presentation.components.MarkdownText(message.text)
                         // 本轮积分消耗：右下角弱化的「已消耗 X.XX ✦」，来自 ACP usage 通知。
-                        message.credits?.takeIf { it > 0 }?.let { credits ->
+                        // credits 非 null 即表示该轮已完成结算（实时流仅在任务完成时写入），
+                        // credit=0（限免）同样显示「已消耗 0.00」。
+                        message.credits?.let { credits ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

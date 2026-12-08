@@ -264,19 +264,49 @@ class AcpEventsTest {
                 .put("sessionUpdate", kind).put("used", 100).put("size", 32768).put("_meta", meta)))
     }
 
-    @Test fun `usage credits settle onto the latest assistant message`() {
+    @Test fun `usage credits settle onto the latest assistant message on finish`() {
         val events = AcpEvents("task")
         events.beginTurn("hello")
         events.accept(chunk("agent_message_chunk", "answer"), false)
         assertTrue(events.accept(usage(1.5, "req-1"), false))
         // 同一请求重复通知（逐 token + 轮末汇总）取最新值，不应累加。
         events.accept(usage(1.75, "req-1"), false)
+        // 实时流进行中不结算：必须等任务完成（finishTurn）才写入消耗。
+        assertEquals(null, events.snapshot().messages.last().credits)
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
         assertEquals(1.75, events.snapshot().messages.last().credits!!, 0.0001)
         // 另一请求独立计入，求和。
-        events.accept(chunk("agent_message_chunk", "more", "task").apply {
+        events.beginTurn("again")
+        events.accept(chunk("agent_message_chunk", "more"), false)
+        events.accept(chunk("agent_message_chunk", "task").apply {
             getJSONObject("params").getJSONObject("update").put("_meta", JSONObject().put("codebuddy.ai/requestId", "req-2"))
         }, false)
         events.accept(usage(0.25, "req-2"), false)
+        assertEquals(null, events.snapshot().messages.last().credits)
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(0.25, events.snapshot().messages.last().credits!!, 0.0001)
+    }
+
+    @Test fun `zero credit is settled on finish so free-tier usage still displays`() {
+        val events = AcpEvents("task")
+        events.beginTurn("hello")
+        events.accept(chunk("agent_message_chunk", "answer"), false)
+        events.accept(usage(0.0, "req-free"), false)
+        assertEquals(null, events.snapshot().messages.last().credits)
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        // 限免 credit=0 也要写入，供 UI 显示「已消耗 0.00」。
+        assertEquals(0.0, events.snapshot().messages.last().credits!!, 0.0001)
+    }
+
+    @Test fun `credit frame arriving after completion is still settled`() {
+        val events = AcpEvents("task")
+        events.beginTurn("hello")
+        events.accept(chunk("agent_message_chunk", "answer"), false)
+        // 完成信号先到（结算时还没有 credit，消息 credits 仍为 null）。
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(null, events.snapshot().messages.last().credits)
+        // 轮末汇总 credit 帧晚到：完成标记已置，应立即补结算。
+        events.accept(usage(2.0, "late-req"), false)
         assertEquals(2.0, events.snapshot().messages.last().credits!!, 0.0001)
     }
 
@@ -306,6 +336,8 @@ class AcpEventsTest {
             .put("sessionId", "task").put("update", JSONObject()
                 .put("sessionUpdate", "usage_update").put("_meta", meta)))
         assertTrue(events.accept(frame, false))
+        assertEquals(null, events.snapshot().messages.last().credits)
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
         assertEquals(2.5, events.snapshot().messages.last().credits!!, 0.0001)
     }
 

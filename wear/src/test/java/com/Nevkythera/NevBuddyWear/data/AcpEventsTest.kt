@@ -255,10 +255,11 @@ class AcpEventsTest {
         assertEquals("report.md", events.snapshot().files.single().name)
     }
 
+    /** 真实 usage_update 帧：requestId 在嵌套 codebuddy.ai 里，credit 在按 requestId 索引的 requestCredits map 里。 */
     private fun usage(credit: Double, requestId: String, kind: String = "usage_update"): JSONObject {
         val meta = JSONObject()
-            .put("codebuddy.ai/requestId", requestId)
-            .put("usage", JSONObject().put("credit", credit))
+            .put("codebuddy.ai", JSONObject().put("requestId", requestId))
+            .put("codebuddy.ai/requestCredits", JSONObject().put(requestId, credit))
         return JSONObject().put("method", "session/update").put("params", JSONObject()
             .put("sessionId", "task").put("update", JSONObject()
                 .put("sessionUpdate", kind).put("used", 100).put("size", 32768).put("_meta", meta)))
@@ -279,7 +280,8 @@ class AcpEventsTest {
         events.beginTurn("again")
         events.accept(chunk("agent_message_chunk", "more"), false)
         events.accept(chunk("agent_message_chunk", "task").apply {
-            getJSONObject("params").getJSONObject("update").put("_meta", JSONObject().put("codebuddy.ai/requestId", "req-2"))
+            getJSONObject("params").getJSONObject("update").put("_meta",
+                JSONObject().put("codebuddy.ai", JSONObject().put("requestId", "req-2")))
         }, false)
         events.accept(usage(0.25, "req-2"), false)
         assertEquals(null, events.snapshot().messages.last().credits)
@@ -339,6 +341,86 @@ class AcpEventsTest {
         assertEquals(null, events.snapshot().messages.last().credits)
         events.finishTurn(JSONObject().put("stopReason", "end_turn"))
         assertEquals(2.5, events.snapshot().messages.last().credits!!, 0.0001)
+    }
+
+    @Test fun `session_total usage is ignored so a free turn never shows conversation-wide credits`() {
+        // 官方前端明确丢弃 usageScope=session_total 的会话累计帧。旧实现不判断，
+        // 把整会话最贵的一次消耗算进当前免费小任务——这是本次修复的核心 bug。
+        val events = AcpEvents("task")
+        events.beginTurn("free small task")
+        events.accept(chunk("agent_message_chunk", "answer"), false)
+        val frame = usage(88.88, "session-agg")
+        frame.getJSONObject("params").getJSONObject("update").put("usageScope", "session_total")
+        assertTrue(events.accept(frame, false))
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertNull(events.snapshot().messages.last().credits)
+    }
+
+    @Test fun `requestCredits never falls back to max when request id is absent`() {
+        // 同一 usage_update 帧的 requestCredits map 里混着历史多笔消耗（会话级字典），
+        // 但当前帧没有可匹配的 requestId——必须放弃，不能取 max 把最贵的一笔串到本轮。
+        val events = AcpEvents("task")
+        events.beginTurn("hi")
+        events.accept(chunk("agent_message_chunk", "ok"), false)
+        val meta = JSONObject().put("codebuddy.ai/requestCredits", JSONObject()
+            .put("hist-1", 12.0).put("hist-2", 88.0))
+        val frame = JSONObject().put("method", "session/update").put("params", JSONObject()
+            .put("sessionId", "task").put("update", JSONObject()
+                .put("sessionUpdate", "usage_update").put("_meta", meta)))
+        assertTrue(events.accept(frame, false))
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertNull(events.snapshot().messages.last().credits)
+    }
+
+    @Test fun `requestCredits matches only the exact request id among many`() {
+        // map 里有多笔消耗，只取当前 requestId 对应的那笔；0（限免）同样有效。
+        val events = AcpEvents("task")
+        events.beginTurn("hi")
+        events.accept(chunk("agent_message_chunk", "ok"), false)
+        val meta = JSONObject().put("codebuddy.ai", JSONObject().put("requestId", "cur"))
+            .put("codebuddy.ai/requestCredits", JSONObject()
+                .put("hist-1", 12.0).put("cur", 0.0).put("hist-2", 88.0))
+        val frame = JSONObject().put("method", "session/update").put("params", JSONObject()
+            .put("sessionId", "task").put("update", JSONObject()
+                .put("sessionUpdate", "usage_update").put("_meta", meta)))
+        assertTrue(events.accept(frame, false))
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(0.0, events.snapshot().messages.last().credits!!, 0.0001)
+    }
+
+    @Test fun `cost amount is accepted only for credit currency`() {
+        // 官方 Q8r：currency 为空或 "credit" 才认作积分；"CNY" 等金额币种要忽略。
+        val events = AcpEvents("task")
+        events.beginTurn("hi")
+        events.accept(chunk("agent_message_chunk", "ok"), false)
+        fun costFrame(amount: Double, currency: String?) = JSONObject()
+            .put("method", "session/update").put("params", JSONObject()
+                .put("sessionId", "task").put("update", JSONObject()
+                    .put("sessionUpdate", "usage_update")
+                    .put("cost", JSONObject().put("amount", amount).apply {
+                        if (currency != null) put("currency", currency)
+                    })
+                    .put("_meta", JSONObject().put("codebuddy.ai", JSONObject().put("requestId", "c")))))
+        events.accept(costFrame(50.0, "CNY"), false) // 金额，忽略
+        events.accept(costFrame(1.25, "credit"), false)
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(1.25, events.snapshot().messages.last().credits!!, 0.0001)
+    }
+
+    @Test fun `nested requestId is preferred over flat key`() {
+        val events = AcpEvents("task")
+        events.beginTurn("hi")
+        events.accept(chunk("agent_message_chunk", "ok"), false)
+        val meta = JSONObject()
+            .put("codebuddy.ai", JSONObject().put("requestId", "nested"))
+            .put("codebuddy.ai/requestId", "flat")
+            .put("codebuddy.ai/requestCredits", JSONObject().put("nested", 3.0).put("flat", 99.0))
+        val frame = JSONObject().put("method", "session/update").put("params", JSONObject()
+            .put("sessionId", "task").put("update", JSONObject()
+                .put("sessionUpdate", "usage_update").put("_meta", meta)))
+        assertTrue(events.accept(frame, false))
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(3.0, events.snapshot().messages.last().credits!!, 0.0001)
     }
 
     @Test fun `SSE handles comments multiline data and trailing frames`() {

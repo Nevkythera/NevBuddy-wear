@@ -175,48 +175,54 @@ internal class AcpEvents(private val sessionId: String, private val conversation
     }
 
     /**
-     * 从一条 ACP 更新的 _meta 中提取本请求的积分消耗。
-     * 服务端把同一路的 usage 通知发多次（逐 token / 轮末汇总），这里按 requestId 去重取最新值。
-     * 来源优先级对齐官方 web 端：
-     *   _meta.usage.credit → _meta["codebuddy.ai/rawResponse"].credit
-     *   → _meta["codebuddy.ai/requestCredits"][requestId] → update.cost.amount（非 USD）
+     * 从一条 ACP 更新的 _meta 中提取本请求的积分消耗，语义严格对齐官方 web 前端：
+     *  1. usageScope == "session_total" 是会话级累计帧，直接丢弃——它包含整个会话的消耗，
+     *     若算进当前轮，免费小任务就会显示会话里最贵的一次消耗（已复现的 bug）。
+     *  2. requestId 优先取嵌套 _meta["codebuddy.ai"].requestId，兼容扁平 key / messageId；
+     *     轮次隔离由 beginTurn/回放 USER 锚点保证，requestId 仅用于轮内多请求去重。
+     *  3. snapshotCredit：_meta["codebuddy.ai/requestCredits"][requestId] 精确匹配 → 覆盖
+     *     （同一请求多次通知取最新值）；官方在匹配不到时直接放弃，绝不会退而取 map 里的
+     *     最大值——那同样会把历史最贵的一次消耗串到本轮。
+     *  4. deltaCredit：update.cost.amount，仅当 currency 为空或 "credit" 时按增量累加；
+     *     "CNY" 等非 credit 币种是金额而非积分，必须忽略。
+     * 限免时 credit 为 0 是有效值，必须记录以显示「已消耗 0.00」，仅拒绝负数。
      */
     private fun collectCredit(update: JSONObject, meta: JSONObject?, replaying: Boolean) {
         if (meta == null) return
+        if (update.optString("usageScope").equals("session_total", ignoreCase = true)) return
+
         val cb = meta.optJSONObject("codebuddy.ai")
-        val requestId = meta.optString("codebuddy.ai/requestId").takeIf { it.isNotBlank() }
+        val requestId = cb?.optString("requestId")?.takeIf { it.isNotBlank() }
+            ?: meta.optString("codebuddy.ai/requestId").takeIf { it.isNotBlank() }
+            ?: cb?.optString("messageId")?.takeIf { it.isNotBlank() }
             ?: meta.optString("codebuddy.ai/messageId").takeIf { it.isNotBlank() }
             ?: update.optString("requestId").takeIf { it.isNotBlank() }
-            ?: "turn"
-        var amount = num(meta.optJSONObject("usage")?.opt("credit"))
-        if (amount == null) amount = num(cb?.optJSONObject("rawResponse")?.opt("credit"))
-        if (amount == null) amount = creditFromMap(meta, requestId)
-        if (amount == null) {
+            ?: "turn" // 轮次隔离由 beginTurn/回放 USER 锚点保证；此处仅作轮内去重键
+
+        var recorded = false
+        // 3) snapshotCredit：只按 requestId 精确匹配，匹配不到就放弃（不取 max、不猜）。
+        val creditsMap = meta.optJSONObject("codebuddy.ai/requestCredits") ?: cb?.optJSONObject("requestCredits")
+        val snapshot = creditsMap?.opt(requestId)?.let(::num)
+        if (snapshot != null && snapshot >= 0.0) {
+            turnCredits[requestId] = snapshot
+            recorded = true
+        } else {
+            // 4) deltaCredit：cost.amount 仅接受 credit 币种，按增量累加。
             val cost = update.optJSONObject("cost")
-            if (cost != null && !cost.optString("currency").equals("USD", ignoreCase = true)) {
-                amount = num(cost.opt("amount"))
+            val currency = cost?.optString("currency").orEmpty()
+            if (cost != null && (currency.isBlank() || currency.equals("credit", ignoreCase = true))) {
+                val delta = num(cost.opt("amount"))
+                if (delta != null && delta >= 0.0) {
+                    turnCredits[requestId] = (turnCredits[requestId] ?: 0.0) + delta
+                    recorded = true
+                }
             }
         }
-        // 官方限免活动 credit 可能为 0：0 是有效值，必须记录以显示「已消耗 0.00」，仅拒绝负数。
-        if (amount == null || amount < 0.0) return
-        turnCredits[requestId] = amount
+        if (!recorded) return
         // 实时流进行中只累加，等任务完成信号（finishTurn / 终态）再结算，避免边输出边显示。
         // 回放帧都是已完成的历史（turnFinished 视为 true），即时结算不会「提前显示」；
         // 若 credit 帧晚于完成信号到达，也要立即补结算，否则最终消耗会丢失。
         if (replaying || turnFinished) settleCredits()
-    }
-
-    private fun creditFromMap(meta: JSONObject, requestId: String): Double? {
-        val map = meta.optJSONObject("codebuddy.ai/requestCredits")
-            ?: meta.optJSONObject("codebuddy.ai")?.optJSONObject("requestCredits")
-            ?: return null
-        num(map.opt(requestId))?.let { return it }
-        val values = map.keys().asSequence().mapNotNull { num(map.opt(it)) }.filter { it >= 0 }.toList()
-        return when (values.size) {
-            0 -> null
-            1 -> values[0]
-            else -> values.maxOrNull()
-        }
     }
 
     /** 把当前轮累计消耗写到该轮最后一条 ASSISTANT 消息（重复调用幂等）。 */

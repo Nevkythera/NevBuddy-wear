@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -43,7 +44,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SmartToy
-import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -368,7 +368,7 @@ fun MessageBubble(
                 if (message.role == ChatRole.ASSISTANT) {
                     Column {
                         com.Nevkythera.NevBuddyWear.presentation.components.MarkdownText(message.text)
-                        // 本轮积分消耗：右下角弱化的「已消耗 X.XX ✦」，来自 ACP usage 通知。
+                        // 本轮积分消耗：右下角弱化的「已消耗 X.XX ✨」，来自 ACP usage 通知（仅本轮，已排除会话累计）。
                         // credits 非 null 即表示该轮已完成结算（实时流仅在任务完成时写入），
                         // credit=0（限免）同样显示「已消耗 0.00」。
                         message.credits?.let { credits ->
@@ -386,7 +386,7 @@ fun MessageBubble(
                                 )
                                 Spacer(Modifier.width(3.dp))
                                 Icon(
-                                    Icons.Rounded.Stars,
+                                    Icons.Rounded.AutoAwesome,
                                     contentDescription = null,
                                     modifier = Modifier.size(11.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant

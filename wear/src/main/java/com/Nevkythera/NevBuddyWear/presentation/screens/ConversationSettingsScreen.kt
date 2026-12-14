@@ -79,7 +79,7 @@ fun ConversationSettingsScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = padding + PaddingValues(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 40.dp)
+            contentPadding = padding + PaddingValues(horizontal = 12.dp)
         ) {
             item {
                 ListHeader(modifier = Modifier.fillMaxWidth()) {

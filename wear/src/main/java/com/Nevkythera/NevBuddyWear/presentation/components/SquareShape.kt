@@ -1,11 +1,10 @@
 package com.Nevkythera.NevBuddyWear.presentation.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.RowScope
@@ -30,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.EdgeButton
@@ -39,6 +39,7 @@ import androidx.wear.compose.material3.ScrollIndicatorDefaults
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.TimeTextDefaults
+import kotlin.math.absoluteValue
 
 /**
  * 是否用「方屏样式」渲染对形状敏感的控件（顶部时间、滚动虫条、dialog 大按钮）。
@@ -109,69 +110,168 @@ fun ShapeAwareScrollIndicator(state: LazyListState) {
 }
 
 /**
- * 方屏直线虫条（官方 M3E 掰直，动画/fraction 照搬官方 ScrollIndicator 语义）。
- * 这里基于通用「首项连续索引 / 总项数」计算 position/size fraction，与官方同构；
- * ScalingLazyColumn 特有 autoCentering 在 NevBuddy 未使用，故按可见项偏移估算。
+ * 方屏直线虫条（官方 M3E 掰直，动画/fraction 完全照搬官方 [ScrollIndicator] / Neva 最新实现）。
+ *
+ * 关键 bug 修复：旧版用「离散首项 index / total」算 position，划到底时 first 最大只到
+ * total-可见项数，position < 1，高亮段永远到不了底部 = 位移错位。正解是用**连续小数索引**
+ * （首/末项按 offset 与视口边缘算比例），positionFraction = first / (first + 距末项距离)，
+ * 划到底时距末项距离→0 → position→1，高亮段精确贴合轨道底部。
+ * - sizeFraction 只在 totalItemsCount 变化时重算（缓存），避免可见项数波动导致虫条抽搐；
+ * - 过冲压缩：滑到边界继续拖动时缩短虫条（反射读 internal overscrollFraction）。
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun BoxScope.StraightScalingScrollIndicator(state: ScalingLazyListState) {
     val colors = ScrollIndicatorDefaults.colors()
+    val overscrollEffect = rememberOverscrollEffect()
+    val reduceMotion = LocalReduceMotion.current
+
+    // 十进制首/末可见项索引：取值为 [n, n+1]，用 offset/size 与视口边缘算比例，连续无跳变。
+    fun decimalFirstIndex(info: androidx.wear.compose.foundation.lazy.ScalingLazyListLayoutInfo): Float {
+        val items = info.visibleItemsInfo
+        if (items.isEmpty()) return 0f
+        val first = items.first()
+        val isFirst = first.index == 0
+        val beforePadding = if (isFirst) info.beforeContentPadding + info.beforeAutoCenteringPadding else 0
+        // 默认 anchorType=ItemCenter：offset 是 item 中心相对视口中心，起点 = offset - size/2。
+        val firstStart = first.offset - first.size / 2f - beforePadding
+        val viewportStart = -(info.viewportSize.height / 2f)
+        val invisible = ((viewportStart - firstStart) / (first.size + beforePadding).coerceAtLeast(1))
+            .coerceAtLeast(0f)
+        return first.index.toFloat() + invisible
+    }
+
+    fun decimalLastIndex(info: androidx.wear.compose.foundation.lazy.ScalingLazyListLayoutInfo): Float {
+        val items = info.visibleItemsInfo
+        if (items.isEmpty()) return 0f
+        val last = items.last()
+        val isLast = last.index == info.totalItemsCount - 1
+        val afterPadding = if (isLast) info.afterContentPadding + info.afterAutoCenteringPadding else 0
+        // 末项终点 = offset + size/2（ItemCenter）。
+        val lastEnd = last.offset + last.size / 2f + afterPadding
+        val viewportEnd = info.viewportSize.height / 2f
+        val fraction = (1f - (lastEnd - viewportEnd) / last.size.coerceAtLeast(1)).coerceAtMost(1f)
+        return last.index.toFloat() + fraction
+    }
+
+    // sizeFraction 只在总数变化时重算（官方缓存语义，不随可见项数波动）。
+    // 用普通对象缓存（而非 Compose State），避免 snapshotFlow 内写 State 触发重组。
+    val fractionCache = remember { FractionCache() }
+    fun sizeFraction(info: androidx.wear.compose.foundation.lazy.ScalingLazyListLayoutInfo): Float {
+        if (info.visibleItemsInfo.isEmpty()) return 0f
+        if (fractionCache.previousItemsCount != info.totalItemsCount) {
+            fractionCache.previousItemsCount = info.totalItemsCount
+            fractionCache.sizeFraction = ((decimalLastIndex(info) - decimalFirstIndex(info)) /
+                info.totalItemsCount.toFloat().coerceAtLeast(1f))
+                .coerceIn(MIN_SIZE_FRACTION, MAX_SIZE_FRACTION)
+        }
+        return fractionCache.sizeFraction
+    }
+
+    // 官方 applyOverscrollIfRequired：滑到边界仍继续拖动时压缩虫条长度。
+    fun applyOverscroll(size: Float): Float {
+        val fraction = readOverscrollFraction(overscrollEffect)
+        if (fraction == 0f || reduceMotion) return size
+        val atEdge = (fraction < 0f && !state.canScrollForward) ||
+            (fraction > 0f && !state.canScrollBackward)
+        return if (atEdge) {
+            (size - OVERSCROLL_SHRINK_FRACTION *
+                OVERSCROLL_EASING.transform(fraction.absoluteValue.coerceAtMost(1f)))
+                .coerceIn(0f, 1f)
+        } else size
+    }
+
     val positionAnim = remember { Animatable(0f) }
     val sizeAnim = remember { Animatable(0f) }
     LaunchedEffect(state) {
         var skipFirst = true
         snapshotFlow {
             val info = state.layoutInfo
-            val items = info.visibleItemsInfo
-            if (items.isEmpty()) {
-                0f to 0f
-            } else {
-                val total = info.totalItemsCount.coerceAtLeast(1)
-                val first = items.first().index.toFloat()
-                val last = items.last().index.toFloat()
-                val position = (first / total).coerceIn(0f, 1f)
-                val size = ((last - first + 1f) / total).coerceIn(MIN_SIZE_FRACTION, MAX_SIZE_FRACTION)
-                position to size
-            }
+            val first = decimalFirstIndex(info)
+            val distanceFromEnd = info.totalItemsCount - decimalLastIndex(info)
+            val position = if (first + distanceFromEnd == 0f) 0f
+                else (first / (first + distanceFromEnd)).coerceIn(0f, 1f)
+            Pair(position, applyOverscroll(sizeFraction(info)))
         }.collectLatest { (pos, size) ->
             if (skipFirst) {
                 positionAnim.snapTo(pos); sizeAnim.snapTo(size); skipFirst = false
             } else {
-                launch { positionAnim.animateTo(pos, animationSpec = INDICATOR_ANIMATION) }
-                launch { sizeAnim.animateTo(size, animationSpec = INDICATOR_ANIMATION) }
+                launch { positionAnim.animateTo(pos, animationSpec = ScrollIndicatorDefaults.PositionAnimationSpec) }
+                launch { sizeAnim.animateTo(size, animationSpec = ScrollIndicatorDefaults.PositionAnimationSpec) }
             }
         }
     }
     DrawStraightIndicator(colors, positionAnim.value, sizeAnim.value)
 }
 
-/** 方屏直线虫条：普通 LazyList 版本。 */
+/** 方屏直线虫条：普通 LazyList 版本（连续小数索引，与 Scaling 版同构）。 */
 @Composable
 private fun BoxScope.StraightLazyScrollIndicator(state: LazyListState) {
     val colors = ScrollIndicatorDefaults.colors()
+    val overscrollEffect = rememberOverscrollEffect()
+    val reduceMotion = LocalReduceMotion.current
+    val fractionCache = remember { FractionCache() }
+
+    // LazyList 的 offset 是相对视口顶部（ItemStart 锚定），与 Scaling 的 ItemCenter 不同。
+    fun decimalFirstIndex(info: androidx.compose.foundation.lazy.LazyListLayoutInfo): Float {
+        val items = info.visibleItemsInfo
+        if (items.isEmpty()) return 0f
+        val first = items.first()
+        val invisible = ((info.beforeContentPadding - first.offset).toFloat() /
+            first.size.coerceAtLeast(1)).coerceAtLeast(0f)
+        return first.index.toFloat() + invisible
+    }
+
+    fun decimalLastIndex(info: androidx.compose.foundation.lazy.LazyListLayoutInfo): Float {
+        val items = info.visibleItemsInfo
+        if (items.isEmpty()) return 0f
+        val last = items.last()
+        val viewportEnd = info.viewportSize.height - info.afterContentPadding
+        val fraction = (1f - ((last.offset + last.size) - viewportEnd).toFloat() /
+            last.size.coerceAtLeast(1)).coerceAtMost(1f)
+        return last.index.toFloat() + fraction
+    }
+
+    fun sizeFraction(info: androidx.compose.foundation.lazy.LazyListLayoutInfo): Float {
+        if (info.visibleItemsInfo.isEmpty()) return 0f
+        if (fractionCache.previousItemsCount != info.totalItemsCount) {
+            fractionCache.previousItemsCount = info.totalItemsCount
+            fractionCache.sizeFraction = ((decimalLastIndex(info) - decimalFirstIndex(info)) /
+                info.totalItemsCount.toFloat().coerceAtLeast(1f))
+                .coerceIn(MIN_SIZE_FRACTION, MAX_SIZE_FRACTION)
+        }
+        return fractionCache.sizeFraction
+    }
+
+    fun applyOverscroll(size: Float): Float {
+        val fraction = readOverscrollFraction(overscrollEffect)
+        if (fraction == 0f || reduceMotion) return size
+        val atEdge = (fraction < 0f && !state.canScrollForward) ||
+            (fraction > 0f && !state.canScrollBackward)
+        return if (atEdge) {
+            (size - OVERSCROLL_SHRINK_FRACTION *
+                OVERSCROLL_EASING.transform(fraction.absoluteValue.coerceAtMost(1f)))
+                .coerceIn(0f, 1f)
+        } else size
+    }
+
     val positionAnim = remember { Animatable(0f) }
     val sizeAnim = remember { Animatable(0f) }
     LaunchedEffect(state) {
         var skipFirst = true
         snapshotFlow {
             val info = state.layoutInfo
-            val items = info.visibleItemsInfo
-            if (items.isEmpty()) {
-                0f to 0f
-            } else {
-                val total = info.totalItemsCount.coerceAtLeast(1)
-                val first = items.first().index.toFloat()
-                val last = items.last().index.toFloat()
-                val position = (first / total).coerceIn(0f, 1f)
-                val size = ((last - first + 1f) / total).coerceIn(MIN_SIZE_FRACTION, MAX_SIZE_FRACTION)
-                position to size
-            }
+            val first = decimalFirstIndex(info)
+            val distanceFromEnd = info.totalItemsCount - decimalLastIndex(info)
+            val position = if (first + distanceFromEnd == 0f) 0f
+                else (first / (first + distanceFromEnd)).coerceIn(0f, 1f)
+            Pair(position, applyOverscroll(sizeFraction(info)))
         }.collectLatest { (pos, size) ->
             if (skipFirst) {
                 positionAnim.snapTo(pos); sizeAnim.snapTo(size); skipFirst = false
             } else {
-                launch { positionAnim.animateTo(pos, animationSpec = INDICATOR_ANIMATION) }
-                launch { sizeAnim.animateTo(size, animationSpec = INDICATOR_ANIMATION) }
+                launch { positionAnim.animateTo(pos, animationSpec = ScrollIndicatorDefaults.PositionAnimationSpec) }
+                launch { sizeAnim.animateTo(size, animationSpec = ScrollIndicatorDefaults.PositionAnimationSpec) }
             }
         }
     }
@@ -243,10 +343,36 @@ fun SquareEdgeButton(
     }
 }
 
+/**
+ * 反射读取官方 material3 internal 类 `OffsetOverscrollEffect.overscrollFraction`。
+ * Kotlin 侧 internal 不可跨包访问，但 JVM 层是 public final class + public getter，
+ * 故用 Java 反射读取，行为与官方源码一致；任何异常安全降级为 0f（无过冲压缩）。
+ * 需配合 proguard-rules.pro 的 keep（见 Neva 同名规则）。
+ */
+private fun readOverscrollFraction(effect: Any?): Float {
+    if (effect == null) return 0f
+    return try {
+        val method = effect.javaClass.getMethod("getOverscrollFraction")
+        method.isAccessible = true
+        (method.invoke(effect) as? Number)?.toFloat() ?: 0f
+    } catch (_: Throwable) {
+        0f
+    }
+}
+
+// 官方 ScrollIndicatorDefaults internal 常量同值（照搬 Neva）：
+// indicatorHeight=50.dp、gapHeight=3.dp、min/maxSizeFraction=0.3/0.7、overscrollShrinkSizeFraction=0.1。
 private val INDICATOR_HEIGHT = 50.dp
 private val GAP_HEIGHT = 3.dp
 private const val MIN_SIZE_FRACTION = 0.3f
 private const val MAX_SIZE_FRACTION = 0.7f
-/** 官方 PositionAnimationSpec 同款 easing（EasingStandard）。 */
-private val INDICATOR_EASING: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-private val INDICATOR_ANIMATION = tween<Float>(durationMillis = 400, easing = INDICATOR_EASING)
+private const val OVERSCROLL_SHRINK_FRACTION = 0.1f
+/** 官方 OverscrollEasing = CubicBezierEasing(0f, 0f, 0.3f, 1f)（源码 line 1222）。 */
+private val OVERSCROLL_EASING: androidx.compose.animation.core.Easing =
+    androidx.compose.animation.core.CubicBezierEasing(0f, 0f, 0.3f, 1f)
+
+/** sizeFraction 缓存：普通字段，只在总数变化时重算，避免每次重组波动导致虫条抽搐。 */
+private class FractionCache {
+    var sizeFraction: Float = 0f
+    var previousItemsCount: Int = 0
+}

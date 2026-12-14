@@ -95,7 +95,6 @@ import com.Nevkythera.NevBuddyWear.vm.AppViewModel
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 
-private val ChatTopInset = 26.dp
 /** 输入条高度（两个 58.dp 宽 × 48.dp 高的圆角按钮） */
 private val InputBarHeight = 48.dp
 /**
@@ -270,6 +269,25 @@ private fun ConversationPage(
             timeline.lastOrNull { it is ChatItem.Steps }?.key
         } else null
     }
+    // 当前执行轮已产出的最终回答 key：任务进行中且本轮已有助手正文时，最后一条
+    // finalAnswer 就属于当前轮。它不显示积分——连扫光占位也不渲染（用户要求执行中
+    // 当前任务隐藏文案、不占位）。一旦任务完成（status 非 WORKING）该 key 变 null，
+    // 积分随 credits 结算自然显现，历史轮积分始终照常显示。
+    val activeFinalAnswerKey = remember(timeline, state.history, task.status) {
+        if (task.status == TaskStatus.WORKING) {
+            val lastUser = state.history.indexOfLast {
+                it.role == com.Nevkythera.NevBuddyWear.data.ChatRole.USER
+            }
+            val currentTurnHasAnswer = state.history.subList(lastUser + 1, state.history.size)
+                .any {
+                    it.role == com.Nevkythera.NevBuddyWear.data.ChatRole.ASSISTANT &&
+                        it.text.isNotBlank()
+                }
+            if (currentTurnHasAnswer) {
+                timeline.lastOrNull { it is ChatItem.Single && it.finalAnswer }?.key
+            } else null
+        } else null
+    }
     // 会话页内 LATEST_MESSAGE 之前的 item 数（header/sync/error/actions/artifacts/workspace 已移至第 1 页）。
     // 折叠后条目数以 timeline 为准（投影会把一轮里的多个步骤收成一个）。
     val conversationEndIndex =
@@ -338,7 +356,6 @@ private fun ConversationPage(
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
-                top = ChatTopInset,
                 bottom = ChatConversationBottomInset
             )
         ) {
@@ -382,6 +399,8 @@ private fun ConversationPage(
                         is ChatItem.Single -> MessageBubble(
                             item.message,
                             showThoughts = state.showThoughts,
+                            // 当前执行轮的最终回答不显示积分（连占位都不渲染）；执行完成后自然显现。
+                            showCredits = item.finalAnswer && item.key != activeFinalAnswerKey,
                         )
                         is ChatItem.Steps -> {
                             val expanded = state.stepsExpanded[item.key] ?: !state.collapseSteps
@@ -480,7 +499,6 @@ private fun ControlPage(
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
-                top = ChatTopInset,
                 bottom = ChatBottomInset
             )
         ) {
@@ -519,7 +537,8 @@ private fun ControlPage(
                 )
             }
 
-            // 2) 错误提示（条件）
+            // 2) 错误提示（条件）。僵死态用本地化文案，明确告诉用户是服务端不响应，
+            //    并提供「重试 / 新建会话」的处置方向（重试按钮在下方 actions 区）。
             task.error?.let { err ->
                 item(key = "error") {
                     Card(
@@ -530,7 +549,10 @@ private fun ControlPage(
                             contentColor = MaterialTheme.colorScheme.onErrorContainer
                         )
                     ) {
-                        Text(err, style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            err,
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
             }

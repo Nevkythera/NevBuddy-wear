@@ -42,7 +42,13 @@ data class ChatMessage(
     val role: ChatRole,
     val text: String,
     /** 本轮助手输出消耗的积分（来自 ACP usage 通知）；仅 ASSISTANT 消息有值。 */
-    val credits: Double? = null
+    val credits: Double? = null,
+    /**
+     * 该助手消息对应的 ACP 请求 id（来自 chunk 的 _meta.codebuddy.ai.requestId）。
+     * 积分帧按 requestId 精确归属到对应消息（对齐官方 applyUsage），避免多轮/多请求串位。
+     * 用户/思考/工具消息为 null。
+     */
+    val requestId: String? = null
 )
 
 /** 云端可选模型。 */

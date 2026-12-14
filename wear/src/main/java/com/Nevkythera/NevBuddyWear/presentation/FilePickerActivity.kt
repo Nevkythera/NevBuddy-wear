@@ -153,7 +153,7 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
         ShapeAwareScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize()
             .testTag(if (listing == null) "picker-loading" else "picker:${folder?.absolutePath.orEmpty()}"),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 36.dp)) {
+            contentPadding = PaddingValues(horizontal = 12.dp)) {
             item { ListHeader { Text(if (imagesOnly) { if (zh) "选择图片" else "Choose image" } else { if (zh) "选择文件" else "Choose file" }) } }
             if (folder != null) {
                 item { Text(folder.absolutePath, style = MaterialTheme.typography.bodySmall) }

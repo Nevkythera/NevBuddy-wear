@@ -147,12 +147,7 @@ fun ComposeScreen(
         ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = padding + PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = 26.dp,
-                bottom = 0.dp
-            )
+            contentPadding = padding + PaddingValues(horizontal = 12.dp)
         ) {
             item {
                 ListHeader { Text(s.composeTitle) }

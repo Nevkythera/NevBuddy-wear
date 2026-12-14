@@ -83,12 +83,7 @@ fun LoginScreen(
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,
-            contentPadding = padding + PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 26.dp,
-                bottom = 30.dp
-            ),
+            contentPadding = padding + PaddingValues(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             item(key = "title") {

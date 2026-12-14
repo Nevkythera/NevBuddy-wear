@@ -75,12 +75,7 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
         ShapeAwareScalingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = padding + PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 26.dp,
-                bottom = 40.dp
-            )
+            contentPadding = padding + PaddingValues(horizontal = 14.dp)
         ) {
             item { ListHeader { Text(s.growthPlan) } }
             when {

@@ -78,12 +78,7 @@ internal fun ModelPickerContent(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = 26.dp,
-                bottom = 40.dp
-            )
+            contentPadding = PaddingValues(horizontal = 12.dp)
         ) {
             item(key = "header") {
                 ListHeader(

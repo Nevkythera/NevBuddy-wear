@@ -50,6 +50,51 @@ class MessageCacheTest {
     }
 
     @Test
+    fun `credits 和 requestId 持久化往返不丢失`() {
+        // 回归：旧实现只存 role|text，秒开时早期轮次积分全丢，只剩最新一轮经实时流补回。
+        val c = cache()
+        val rows = listOf(
+            msg(ChatRole.USER, "早期问题"),
+            ChatMessage(ChatRole.ASSISTANT, "早期回答", credits = 3.5, requestId = "old-req"),
+            msg(ChatRole.USER, "最近问题"),
+            ChatMessage(ChatRole.ASSISTANT, "最近回答", credits = 0.0, requestId = "new-req")
+        )
+        c.replace("conv-1", rows)
+        c.flush()
+        // 新实例从磁盘读回：credits 与 requestId 必须都在。
+        val reloaded = MessageCache(dir()).messages("conv-1")
+        assertEquals(rows, reloaded)
+        assertEquals(3.5, reloaded[1].credits!!, 0.0001)
+        assertEquals("old-req", reloaded[1].requestId)
+        assertEquals(0.0, reloaded[3].credits!!, 0.0001)
+    }
+
+    @Test
+    fun `无 credits 的快照不抹掉缓存里历史轮积分`() {
+        // 回归「只有最近一轮显示积分」：云端快照只有最近一轮带 credits，
+        // 覆盖写入缓存时，历史轮已结算的 credits 必须按正文指纹回填保住。
+        val c = cache()
+        val full = listOf(
+            msg(ChatRole.USER, "问题一"),
+            ChatMessage(ChatRole.ASSISTANT, "回答一", credits = 3.5, requestId = "r1"),
+            msg(ChatRole.USER, "问题二"),
+            ChatMessage(ChatRole.ASSISTANT, "回答二", credits = 2.0, requestId = "r2"),
+        )
+        c.replace("conv-1", full)
+        // 新快照正文相同，仅最近一轮带 credits（历史轮被服务端省略）。
+        val fresh = listOf(
+            msg(ChatRole.USER, "问题一"),
+            msg(ChatRole.ASSISTANT, "回答一"),
+            msg(ChatRole.USER, "问题二"),
+            ChatMessage(ChatRole.ASSISTANT, "回答二", credits = 2.0, requestId = "r2"),
+        )
+        c.replace("conv-1", fresh)
+        val out = c.messages("conv-1")
+        assertEquals(3.5, out[1].credits!!, 0.0001)
+        assertEquals(2.0, out[3].credits!!, 0.0001)
+    }
+
+    @Test
     fun `版本戳持久化往返`() {
         val c = cache()
         c.replace("conv-1", listOf(msg(ChatRole.USER, "你好")))

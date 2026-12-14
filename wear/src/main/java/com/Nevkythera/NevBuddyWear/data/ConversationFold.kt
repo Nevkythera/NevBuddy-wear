@@ -302,14 +302,18 @@ fun stepsFacts(steps: List<ChatMessage>): StepsFacts {
             ChatRole.TOOL -> {
                 tools++
                 when (step.toolMark()) {
-                    "…" -> { running = true; current = step }
-                    "✕" -> failed = true
-                    "✓" -> toolsDone++
+                    // 新的一步开始执行：从之前的失败中恢复，清除红色。
+                    "…" -> { running = true; current = step; failed = false }
+                    // 失败标记：记录为「当前最新执行结果」。若之后没有新步骤覆盖，
+                    // 它就是这轮的最终状态（红色保留）；一旦后续又产出步骤即被清除。
+                    "✕" -> { failed = true; running = false; current = null }
+                    "✓" -> { toolsDone++; failed = false }
                     else -> Unit
                 }
             }
-            ChatRole.THOUGHT -> { hasThought = true; thoughts++ }
-            ChatRole.ASSISTANT -> notes++
+            // 失败之后 agent 又产出思考/过程说明，说明它已恢复继续工作 → 清除红色。
+            ChatRole.THOUGHT -> { hasThought = true; thoughts++; failed = false }
+            ChatRole.ASSISTANT -> { notes++; failed = false }
             else -> Unit
         }
     }

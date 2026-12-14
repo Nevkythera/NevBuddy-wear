@@ -47,6 +47,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.Nevkythera.NevBuddyWear.data.CloudSettings
 import com.Nevkythera.NevBuddyWear.presentation.LocalStrings
+import com.Nevkythera.NevBuddyWear.presentation.rememberCopyText
 import com.Nevkythera.NevBuddyWear.presentation.SettingRow
 import com.Nevkythera.NevBuddyWear.presentation.TaskNotifications
 import com.Nevkythera.NevBuddyWear.presentation.plus
@@ -67,6 +68,7 @@ fun AppSettingsScreen(
     val s = LocalStrings.current
     val listState = rememberScalingLazyListState()
     val context = LocalContext.current
+    val copy = rememberCopyText()
     val notifications = remember(context) { TaskNotifications(context) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -89,7 +91,7 @@ fun AppSettingsScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = padding + PaddingValues(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 40.dp)
+            contentPadding = padding + PaddingValues(horizontal = 12.dp)
         ) {
             item {
                 ListHeader(
@@ -149,6 +151,38 @@ fun AppSettingsScreen(
             item {
                 SettingRow(s.storageSetting, { actions.openStorage() }, icon = Icons.Rounded.Storage)
             }
+            item {
+                SettingRow(
+                    "日志抓取",
+                    { dialog = "flowlog" },
+                    icon = Icons.Rounded.Visibility,
+                    value = flowLogLevelName(state.flowLogLevel)
+                )
+            }
+            item {
+                androidx.wear.compose.material3.FilledTonalButton(
+                    onClick = { actions.exportFlowLogs() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("导出日志(zip)", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            item {
+                androidx.wear.compose.material3.FilledTonalButton(
+                    onClick = { copy(actions.readFlowLogsText() ?: "尚无对话流日志") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("复制日志文本", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            item {
+                androidx.wear.compose.material3.FilledTonalButton(
+                    onClick = { actions.clearFlowLogs() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("清空日志", style = MaterialTheme.typography.labelSmall)
+                }
+            }
         }
     }
 
@@ -169,8 +203,30 @@ fun AppSettingsScreen(
             },
             onDismiss = { dialog = null }
         )
+        "flowlog" -> OptionDialog(
+            title = "日志抓取等级",
+            options = listOf(
+                "关闭" to "0",
+                "仅警告和错误" to "1",
+                "全部输出" to "2"
+            ),
+            current = state.flowLogLevel.toString(),
+            showColors = false,
+            onPick = {
+                actions.setFlowLogLevel(it.toIntOrNull() ?: 0)
+                dialog = null
+            },
+            onDismiss = { dialog = null }
+        )
 
     }
+}
+
+/** 日志抓取等级的展示文案。 */
+private fun flowLogLevelName(level: Int): String = when (level) {
+    1 -> "仅警告/错误"
+    2 -> "全部输出"
+    else -> "关闭"
 }
 
 @Composable

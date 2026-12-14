@@ -70,12 +70,7 @@ fun WorkspaceScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxSize().rotaryScrollable(
                 RotaryScrollableDefaults.behavior(listState), rotaryFocus
             ),
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = 26.dp,
-                bottom = 16.dp
-            ),
+            contentPadding = PaddingValues(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             item(key = "header") {

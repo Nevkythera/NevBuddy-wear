@@ -5,6 +5,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AccountIsolationTest {
+    /**
+     * 应用偏好全局统一：不同账号读写同一份存储，切换账号后保持一致；
+     * 这与登录凭据/停止会话的账号隔离互不冲突。
+     */
+    @Test fun appPreferencesAreSharedAcrossAccounts() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = AccountStore(context)
+        val first = store.create()
+        val second = store.create()
+        try {
+            first.themeColor = CloudSettings.THEME_PURPLE
+            first.displayScale = 1.3f
+            first.foldMode = "body"
+            assertEquals(CloudSettings.THEME_PURPLE, second.themeColor)
+            assertEquals(1.3f, second.displayScale, 0f)
+            assertEquals("body", second.foldMode)
+            // 用另一个实例按 profileId 重建，读到的仍是同一份全局偏好。
+            assertEquals(CloudSettings.THEME_PURPLE, CloudSettings(context, second.profileId).themeColor)
+        } finally {
+            context.deleteSharedPreferences("nevbuddy_prefs")
+            context.deleteSharedPreferences("nevbuddy_account_${first.profileId}")
+            context.deleteSharedPreferences("nevbuddy_account_${second.profileId}")
+        }
+    }
+
     @Test fun pendingAccountDoesNotReplaceActiveAndSwitchingKeepsCookiesIsolated() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val registry = context.getSharedPreferences("nevbuddy_accounts", 0)

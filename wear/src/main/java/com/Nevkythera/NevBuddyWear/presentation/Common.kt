@@ -1,6 +1,7 @@
 package com.Nevkythera.NevBuddyWear.presentation
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -340,6 +341,11 @@ fun MessageBubble(
     message: ChatMessage,
     modifier: Modifier = Modifier,
     showThoughts: Boolean = false,
+    /**
+     * 是否显示积分消耗行。仅该轮「最终回答」卡片传 true；
+     * 思考过程/工具/中间正文（折叠组展开后的 step）一律 false，避免每张卡都挂积分。
+     */
+    showCredits: Boolean = false,
 ) {
     val copy = rememberCopyText()
     when (message.role) {
@@ -368,29 +374,54 @@ fun MessageBubble(
                 if (message.role == ChatRole.ASSISTANT) {
                     Column {
                         com.Nevkythera.NevBuddyWear.presentation.components.MarkdownText(message.text)
+                        // 积分消耗只挂在「该轮最终回答」卡片（showCredits=true）；
+                        // 思考过程卡 / 工具行 / 折叠组展开的中间正文一律不显示，避免每张卡都挂。
                         // 本轮积分消耗：右下角弱化的「已消耗 X.XX ✨」，来自 ACP usage 通知（仅本轮，已排除会话累计）。
-                        // credits 非 null 即表示该轮已完成结算（实时流仅在任务完成时写入），
-                        // credit=0（限免）同样显示「已消耗 0.00」。
-                        message.credits?.let { credits ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    LocalStrings.current.creditsUsed + String.format(java.util.Locale.US, "%.2f", credits),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(11.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        // credits==null 表示本轮尚未结算：先用无高亮背景的扫光条占位；
+                        // 结算写入后（credit=0 限免同样有效）用 450ms 淡入淡出切换到文案。
+                        if (showCredits) {
+                            Crossfade(
+                                targetState = message.credits,
+                                animationSpec = tween(450),
+                                label = "creditCrossfade"
+                            ) { credits ->
+                                if (credits == null) {
+                                    // 扫光占位：圆角、不铺灰色高亮底，只让一条微光带扫过；右对齐且与文案同高。
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp),
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(76.dp)
+                                                .height(14.dp)
+                                                .nevaShimmerBehindContent(RoundedCornerShape(7.dp))
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            LocalStrings.current.creditsUsed + String.format(java.util.Locale.US, "%.2f", credits),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                        Icon(
+                                            Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(11.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

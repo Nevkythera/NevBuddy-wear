@@ -133,4 +133,27 @@ class MessageSyncTest {
         assertEquals(2, merged.size)
         assertEquals("春眠不觉晓处处闻啼鸟", merged[1].text)
     }
+
+    @Test
+    fun `远端缺 credits 时按指纹回填保住历史轮积分`() {
+        // 回归「只有最近一轮显示积分」：本地缓存里历史轮已结算 credits，
+        // 远端回放快照正文相同但只有最近一轮带值。合并后历史轮积分必须保住。
+        val local = listOf(
+            msg(ChatRole.USER, "问题一"),
+            ChatMessage(ChatRole.ASSISTANT, "回答一", credits = 3.5, requestId = "r1"),
+            msg(ChatRole.USER, "问题二"),
+            ChatMessage(ChatRole.ASSISTANT, "回答二", credits = 1.25, requestId = "r2"),
+        )
+        val remote = listOf(
+            msg(ChatRole.USER, "问题一"),
+            msg(ChatRole.ASSISTANT, "回答一"), // 历史轮缺 credits
+            msg(ChatRole.USER, "问题二"),
+            ChatMessage(ChatRole.ASSISTANT, "回答二", credits = 1.25, requestId = "r2"),
+        )
+        val merged = mergeIncrementalMessages(local, remote)
+        val answers = merged.filter { it.role == ChatRole.ASSISTANT }
+        assertEquals(2, answers.size)
+        assertEquals(3.5, answers[0].credits!!, 0.0001)
+        assertEquals(1.25, answers[1].credits!!, 0.0001)
+    }
 }

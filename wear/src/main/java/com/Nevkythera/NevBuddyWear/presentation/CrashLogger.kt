@@ -1,6 +1,7 @@
 package com.Nevkythera.NevBuddyWear.presentation
 
 import android.content.Context
+import com.Nevkythera.NevBuddyWear.data.FlowLogger
 import com.Nevkythera.NevBuddyWear.data.SyncDiagnostics
 import java.io.File
 import java.io.PrintWriter
@@ -34,6 +35,8 @@ internal object CrashLogger {
         val app = context.applicationContext
         // 同步链路诊断日志与崩溃日志同一体系、同一时机注入 Context。
         SyncDiagnostics.attach(app)
+        // 对话流日志抓取器：与诊断体系同一时机注入，并从偏好恢复抓取等级。
+        FlowLogger.attach(app)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching { write(app, thread, throwable) }

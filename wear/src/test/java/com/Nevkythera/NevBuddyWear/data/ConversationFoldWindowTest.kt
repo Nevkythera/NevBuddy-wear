@@ -1,6 +1,7 @@
 package com.Nevkythera.NevBuddyWear.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -156,5 +157,26 @@ class ConversationFoldWindowTest {
         assertEquals(6, trimmed.size)
         assertEquals("问题39", trimmed.first().text)
         assertTrue(trimmed.sumOf { it.text.length } < huge.sumOf { it.text.length } / 10)
+    }
+
+    // ---------- stepsFacts 失败态：只看最新一步，执行下个步骤即重置 ----------
+
+    @Test
+    fun `工具失败置红但后续步骤重置`() {
+        val failed = listOf(msg(ChatRole.TOOL, "run\n✕"))
+        assertTrue(stepsFailed(failed))
+
+        // 失败后又执行了思考/正文 → 从失败恢复，红色消失
+        assertFalse(stepsFailed(failed + msg(ChatRole.THOUGHT, "换个思路")))
+        assertFalse(stepsFailed(failed + msg(ChatRole.ASSISTANT, "改用别的方法")))
+        assertFalse(stepsFailed(failed + msg(ChatRole.TOOL, "run2\n…")))
+        assertFalse(stepsFailed(failed + msg(ChatRole.TOOL, "run2\n✓")))
+    }
+
+    @Test
+    fun `最后一个步骤才决定失败态`() {
+        // 先失败后成功 → 不红；先成功后失败 → 红
+        assertFalse(stepsFailed(listOf(msg(ChatRole.TOOL, "a\n✕"), msg(ChatRole.TOOL, "b\n✓"))))
+        assertTrue(stepsFailed(listOf(msg(ChatRole.TOOL, "a\n✓"), msg(ChatRole.TOOL, "b\n✕"))))
     }
 }

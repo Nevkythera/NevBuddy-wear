@@ -23,6 +23,7 @@ import com.Nevkythera.NevBuddyWear.data.runCloudCommand
 import com.Nevkythera.NevBuddyWear.data.CloudTaskRepository
 import com.Nevkythera.NevBuddyWear.data.ExecEnv
 import com.Nevkythera.NevBuddyWear.data.FoldMode
+import com.Nevkythera.NevBuddyWear.data.FlowLogger
 import com.Nevkythera.NevBuddyWear.data.NativeLogin
 import com.Nevkythera.NevBuddyWear.data.OfflineTaskRepository
 import com.Nevkythera.NevBuddyWear.data.Project
@@ -175,6 +176,8 @@ data class UiState(
     val screenShape: Int = CloudSettings.SCREEN_SHAPE_FOLLOW,
     val ttsEnabled: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    /** 对话流日志抓取等级：0=关闭，1=仅警告和错误，2=全部输出。 */
+    val flowLogLevel: Int = 0,
     // 对话流折叠（全局生效，移植自 CloudBuddy）
     val foldMode: FoldMode = FoldMode.WHOLE,
     val collapseSteps: Boolean = true,
@@ -211,6 +214,7 @@ data class UiState(
             screenShape = s.screenShape,
             ttsEnabled = s.ttsEnabled,
             hapticsEnabled = s.hapticsEnabled,
+            flowLogLevel = s.flowLogLevel,
             foldMode = FoldMode.of(s.foldMode),
             collapseSteps = s.collapseSteps,
             showThoughts = s.showThoughts,
@@ -1086,22 +1090,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             historyJob?.cancel()
             usageJob?.cancel()
             profileJob?.cancel()
-            // 新账号首次登录继承当前账号的全部偏好（含折叠设置），再由新账号各自持久化。
+            // 应用偏好已全局统一（所有账号共用一份），无需在账号间复制继承，
+            // 直接以当前全局偏好同步 UI，再切到新账号的凭据实例即可。
             val inherited = UiState.preferencesFrom(settings)
             _ui.update { inherited.copy(projects = projectStore.load()) }
-            candidate.themeColor = inherited.themeColor
-            candidate.language = inherited.language
-            candidate.displayScale = inherited.displayScale
-            candidate.disableSwipeBack = inherited.disableSwipeBack
-            candidate.screenShape = inherited.screenShape
-            candidate.ttsEnabled = inherited.ttsEnabled
-            candidate.hapticsEnabled = inherited.hapticsEnabled
-            candidate.foldMode = inherited.foldMode.key
-            candidate.collapseSteps = inherited.collapseSteps
-            candidate.showThoughts = inherited.showThoughts
-            candidate.liveThought = inherited.liveThought
-            candidate.flatList = inherited.flatList
-            candidate.historyTurns = inherited.historyTurns
             settings = candidate
             loginSettings = null
         }
@@ -1167,6 +1159,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setHapticsEnabled(enabled: Boolean) {
         settings.hapticsEnabled = enabled
         _ui.update { it.copy(hapticsEnabled = enabled) }
+    }
+
+    // ---------- 对话流日志抓取（诊断服务端卡死）----------
+
+    /** 设置抓取等级：0=关闭，1=仅警告和错误，2=全部输出。即时生效并持久化。 */
+    fun setFlowLogLevel(level: Int) {
+        settings.flowLogLevel = level
+        _ui.update { it.copy(flowLogLevel = level) }
+        showToast("日志抓取：" + FlowLogger.levelName(level))
+    }
+
+    /**
+     * 导出对话流日志为 zip 到手表本地 `Android/data/<包名>/files/exports/`，
+     * 用文件管理或 adb 取出。无日志时给出提示，不生成空包。
+     */
+    fun exportFlowLogs() {
+        viewModelScope.launch {
+            val file = runCatching { FlowLogger.exportZip() }.getOrNull()
+            if (file != null) {
+                showToast("日志已导出：${file.name}")
+            } else {
+                showToast("导出失败，请确认已开启日志抓取")
+            }
+        }
+    }
+
+    /** 读取全部日志文本，供设置页复制到剪贴板。无日志返回 null。 */
+    fun readFlowLogsText(): String? = runCatching { FlowLogger.readAllText() }.getOrNull()
+
+    /** 清空已抓取的对话流日志。 */
+    fun clearFlowLogs() {
+        runCatching { FlowLogger.clear() }
+        showToast("日志已清空")
     }
 
     // ---------- 对话流折叠（全局生效）----------

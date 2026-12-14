@@ -52,6 +52,7 @@ class AcpEventsTest {
         replay.accept(event, replaying = true)
         assertNull(replay.snapshot().ask)
 
+        // 实时提问的常规生命周期不受影响。
         val live = AcpEvents("task")
         live.beginTurn("Write a report")
         assertTrue(live.accept(event, replaying = false))
@@ -205,6 +206,51 @@ class AcpEventsTest {
         val events = AcpEvents("task")
         assertFalse(events.accept(chunk("agent_message_chunk", "other task", "other"), false))
         assertTrue(events.snapshot().messages.isEmpty())
+    }
+
+    private fun toolEvent(state: String, id: String = "t1") = JSONObject()
+        .put("method", "session/update")
+        .put("params", JSONObject().put("sessionId", "task").put("update", JSONObject()
+            .put("sessionUpdate", "tool_call").put("toolCallId", id)
+            .put("title", "run").put("status", state)))
+
+    @Test fun `step failure marks failed, next step resets, end_turn completes`() {
+        val events = AcpEvents("task")
+        events.beginTurn("do it")
+        events.accept(toolEvent("failed"), false)
+        // 操作失败 → 判为执行失败
+        assertEquals(TaskStatus.FAILED, events.snapshot().status)
+        assertTrue(stepsFailed(events.snapshot().messages))
+
+        // 执行下个步骤（新的正文分片）→ 重置失败态，红色消失
+        events.accept(chunk("agent_message_chunk", "let me try another way"), false)
+        assertEquals(TaskStatus.WORKING, events.snapshot().status)
+        assertFalse(stepsFailed(events.snapshot().messages))
+
+        // 对话完成 → 判任务完成，即便中途有过失败
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(TaskStatus.DONE, events.snapshot().status)
+        assertFalse(stepsFailed(events.snapshot().messages))
+    }
+
+    @Test fun `failure without recovery then end_turn still completes`() {
+        val events = AcpEvents("task")
+        events.beginTurn("do it")
+        events.accept(toolEvent("failed"), false)
+        assertEquals(TaskStatus.FAILED, events.snapshot().status)
+        // 没有后续步骤，直接 end_turn：对话完成优先判 DONE
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(TaskStatus.DONE, events.snapshot().status)
+    }
+
+    @Test fun `new tool call also resets a prior step failure`() {
+        val events = AcpEvents("task")
+        events.beginTurn("do it")
+        events.accept(toolEvent("failed", "t1"), false)
+        assertEquals(TaskStatus.FAILED, events.snapshot().status)
+        events.accept(toolEvent("in_progress", "t2"), false)
+        assertEquals(TaskStatus.WORKING, events.snapshot().status)
+        assertFalse(stepsFailed(events.snapshot().messages))
     }
 
     @Test fun `ACP session ID can differ from console conversation ID`() {
@@ -407,6 +453,63 @@ class AcpEventsTest {
         assertEquals(1.25, events.snapshot().messages.last().credits!!, 0.0001)
     }
 
+    @Test fun `historic usage credit on assistant chunk is recognized during replay`() {
+        // 早期历史帧：credit 随 assistant 消息下发在 _meta.usage.credit，不在 requestCredits map。
+        // 这正是「早些时候的对话不显示积分」的场景——必须能解析。
+        val events = AcpEvents("task")
+        events.accept(chunk("user_message_chunk", "q1"), true)
+        val answer = chunk("agent_message_chunk", "a1").apply {
+            getJSONObject("params").getJSONObject("update").put("_meta",
+                JSONObject().put("codebuddy.ai", JSONObject().put("requestId", "old-1"))
+                    .put("usage", JSONObject().put("credit", 4.2)))
+        }
+        assertTrue(events.accept(answer, true))
+        val assistant = events.snapshot().messages.last { it.role == ChatRole.ASSISTANT }
+        assertEquals(4.2, assistant.credits!!, 0.0001)
+    }
+
+    @Test fun `historic rawResponse credit and extra credit are recognized during replay`() {
+        val events = AcpEvents("task")
+        events.accept(chunk("user_message_chunk", "q1"), true)
+        val answer = chunk("agent_message_chunk", "a1").apply {
+            getJSONObject("params").getJSONObject("update").put("_meta",
+                JSONObject().put("codebuddy.ai", JSONObject()
+                    .put("requestId", "old-2")
+                    .put("rawResponse", JSONObject().put("credit", 7.5))))
+        }
+        assertTrue(events.accept(answer, true))
+        assertEquals(7.5, events.snapshot().messages.last { it.role == ChatRole.ASSISTANT }.credits!!, 0.0001)
+    }
+
+    @Test fun `session_total frame is ignored even when it carries usage credit`() {
+        // 会话累计帧即使带 usage.credit 也不能算进本轮（免费小任务误算 bug 的回归保护）。
+        val events = AcpEvents("task")
+        events.accept(chunk("user_message_chunk", "q1"), true)
+        val frame = chunk("agent_message_chunk", "a1").apply {
+            getJSONObject("params").getJSONObject("update").put("usageScope", "session_total")
+                .put("_meta", JSONObject().put("usage", JSONObject().put("credit", 999.0)))
+        }
+        assertTrue(events.accept(frame, true))
+        assertNull(events.snapshot().messages.last { it.role == ChatRole.ASSISTANT }.credits)
+    }
+
+    @Test fun `requestCredits wins over usage credit and no max fallback regression`() {
+        // 权威 requestCredits 精确值优先于 usage.credit；且 map 匹配不到时不用 max 兜底。
+        val events = AcpEvents("task")
+        events.beginTurn("hi")
+        events.accept(chunk("agent_message_chunk", "ok"), false)
+        val meta = JSONObject()
+            .put("codebuddy.ai", JSONObject().put("requestId", "cur"))
+            .put("codebuddy.ai/requestCredits", JSONObject().put("cur", 1.0).put("expensive", 100.0))
+            .put("usage", JSONObject().put("credit", 2.0))
+        val frame = JSONObject().put("method", "session/update").put("params", JSONObject()
+            .put("sessionId", "task").put("update", JSONObject()
+                .put("sessionUpdate", "usage_update").put("_meta", meta)))
+        events.accept(frame, false)
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(1.0, events.snapshot().messages.last().credits!!, 0.0001)
+    }
+
     @Test fun `nested requestId is preferred over flat key`() {
         val events = AcpEvents("task")
         events.beginTurn("hi")
@@ -421,6 +524,87 @@ class AcpEventsTest {
         assertTrue(events.accept(frame, false))
         events.finishTurn(JSONObject().put("stopReason", "end_turn"))
         assertEquals(3.0, events.snapshot().messages.last().credits!!, 0.0001)
+    }
+
+    @Test fun `credit is attributed to the assistant message with matching requestId`() {
+        // 同一轮里两段助手正文被工具调用打断成两条独立消息、各有 requestId：
+        // credit 必须精确落到各自那条，而不是统统写到最后一条（旧实现「只有最近一条显示」根因）。
+        val events = AcpEvents("task")
+        events.beginTurn("hi")
+        val first = chunk("agent_message_chunk", "第一段").apply {
+            getJSONObject("params").getJSONObject("update").put("_meta",
+                JSONObject().put("codebuddy.ai", JSONObject().put("requestId", "req-A")))
+        }
+        events.accept(first, false)
+        // tool_call 打断 boundary，使下一段正文成为新消息。
+        events.accept(chunk("tool_call", "").apply {
+            getJSONObject("params").getJSONObject("update")
+                .put("toolCallId", "t1").put("title", "run")
+        }, false)
+        val second = chunk("agent_message_chunk", "第二段").apply {
+            getJSONObject("params").getJSONObject("update").put("_meta",
+                JSONObject().put("codebuddy.ai", JSONObject().put("requestId", "req-B")))
+        }
+        events.accept(second, false)
+        events.accept(usage(2.0, "req-A"), false)
+        events.accept(usage(5.0, "req-B"), false)
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        val assistant = events.snapshot().messages.filter { it.role == ChatRole.ASSISTANT }
+        assertEquals(2, assistant.size)
+        assertEquals(2.0, assistant[0].credits!!, 0.0001)
+        assertEquals(5.0, assistant[1].credits!!, 0.0001)
+    }
+
+    @Test fun `live credit settles even when message level requestId differs from billing requestId`() {
+        // 回归保护「积分全部不显示」：真实流里 assistant 消息 chunk 的 requestId（内容级）
+        // 与 usage 帧的 requestId（billing/root 级）不是同一个 id。旧实现加了「credit 帧
+        // requestId 必须在当前轮 assistant 集合里」的校验，导致正常 credit 被全部丢弃。
+        // 对齐官方 handleUsageUpdate：按 credit 帧自身 requestId 取值，精确匹配不到就落到
+        // 当前轮最后一条 assistant。这里两者 id 不同，credit 仍必须显示。
+        val events = AcpEvents("task")
+        events.beginTurn("free model")
+        val answer = chunk("agent_message_chunk", "ok").apply {
+            getJSONObject("params").getJSONObject("update").put("_meta",
+                JSONObject().put("codebuddy.ai", JSONObject().put("requestId", "msg-level-id")))
+        }
+        events.accept(answer, false)
+        // credit 帧用另一个 billing 级 id 携带消耗，限免 0 也要显示。
+        events.accept(usage(0.0, "billing-level-id"), false)
+        events.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(0.0, events.snapshot().messages.last().credits!!, 0.0001)
+
+        // 非 0 值同样要落到当前轮 assistant，不因 id 不一致而丢失。
+        val events2 = AcpEvents("task")
+        events2.beginTurn("paid model")
+        events2.accept(answer, false)
+        events2.accept(usage(2.5, "billing-level-id"), false)
+        events2.finishTurn(JSONObject().put("stopReason", "end_turn"))
+        assertEquals(2.5, events2.snapshot().messages.last().credits!!, 0.0001)
+    }
+
+    @Test fun `replay attributes each turn credit to its own assistant by requestId`() {
+        // 回放：两轮各有 requestId，credit 帧精确归属，即便顺序交错也不会串到最近一条。
+        val events = AcpEvents("task")
+        events.accept(chunk("user_message_chunk", "q1"), true)
+        val a1 = chunk("agent_message_chunk", "a1").apply {
+            getJSONObject("params").getJSONObject("update").put("_meta",
+                JSONObject().put("codebuddy.ai", JSONObject().put("requestId", "r1")))
+        }
+        events.accept(a1, true)
+        events.accept(usage(3.0, "r1"), true)
+        events.accept(chunk("user_message_chunk", "q2"), true)
+        val a2 = chunk("agent_message_chunk", "a2").apply {
+            getJSONObject("params").getJSONObject("update").put("_meta",
+                JSONObject().put("codebuddy.ai", JSONObject().put("requestId", "r2")))
+        }
+        events.accept(a2, true)
+        events.accept(usage(4.0, "r2"), true)
+        val assistant = events.snapshot().messages.filter { it.role == ChatRole.ASSISTANT }
+        assertEquals(2, assistant.size)
+        assertEquals("r1", assistant[0].requestId)
+        assertEquals("r2", assistant[1].requestId)
+        assertEquals(3.0, assistant[0].credits!!, 0.0001)
+        assertEquals(4.0, assistant[1].credits!!, 0.0001)
     }
 
     @Test fun `SSE handles comments multiline data and trailing frames`() {

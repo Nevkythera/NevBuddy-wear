@@ -13,7 +13,8 @@ import java.util.concurrent.Executors
  * 用途：打开任务时先秒显这份缓存，再后台增量补云端新内容。避免「重进会话先空白/转圈、
  * 云端回放完才刷出来」的观感，也避免回放期间空态叠在背景上像「背景变黑」。
  *
- * NevBuddy 的 [ChatMessage] 只有 role/text，序列化极轻；这里按会话一个 JSON 文件存，
+ * 每条消息序列化 role/text/credits/requestId：credits 必须持久化，否则本地秒开的
+ * 早期轮次全部丢失积分（只有最新一轮经实时流补回）；requestId 保存以便积分归属不串位。
  * 写盘走单线程队列 + 原子替换（先写 .tmp 再 rename），进程被杀最多丢最后一次改动，
  * 绝不会留下半截 JSON 把整段历史读废。
  */
@@ -67,6 +68,11 @@ internal class MessageCache(
             covers(existing, fresh) -> existing
             else -> fresh.toMutableList()
         }
+        // 积分是附加元数据：正文版式取舍（fresh/existing）用 role|text 判等，不含 credits。
+        // 云端快照常只有最近一轮带 credits，整版覆盖会抹掉历史轮已结算的积分——
+        // 按正文指纹从缓存回填，保证「秒开后历史轮积分仍在」。
+        carryCreditsOver(existing, merged)
+        carryCreditsOver(fresh, merged)
         trim(merged)
         if (sameContent(existing, merged)) return
         cache[conversationId] = merged
@@ -121,7 +127,10 @@ internal class MessageCache(
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
             val role = runCatching { ChatRole.valueOf(item.optString("r")) }.getOrNull() ?: continue
-            out += ChatMessage(role, item.optString("t"))
+            // credits / requestId 一并读回：缺了它们本地秒开时早期轮次积分全丢。
+            val credits = if (item.has("c") && !item.isNull("c")) item.optDouble("c") else null
+            val requestId = item.optString("q").takeIf { it.isNotBlank() }
+            out += ChatMessage(role, item.optString("t"), credits, requestId)
         }
         return out
     }
@@ -130,7 +139,12 @@ internal class MessageCache(
         runCatching {
             if (!dir.isDirectory && !dir.mkdirs()) return
             val array = JSONArray()
-            for (m in messages) array.put(JSONObject().put("r", m.role.name).put("t", m.text))
+            for (m in messages) {
+                val row = JSONObject().put("r", m.role.name).put("t", m.text)
+                m.credits?.let { row.put("c", it) }
+                m.requestId?.let { row.put("q", it) }
+                array.put(row)
+            }
             val json = JSONObject()
                 .put("v", VERSION)
                 .put("id", conversationId)

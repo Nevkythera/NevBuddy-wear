@@ -49,12 +49,7 @@ fun AddProjectScreen(
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,
-            contentPadding = padding + PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 26.dp,
-                bottom = 40.dp
-            )
+            contentPadding = padding + PaddingValues(horizontal = 14.dp)
         ) {
             item {
                 ListHeader(

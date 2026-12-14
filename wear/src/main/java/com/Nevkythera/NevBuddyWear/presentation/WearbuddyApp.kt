@@ -8,6 +8,8 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -22,6 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.navigation.NavType
 import androidx.navigation.createGraph
 import androidx.navigation.navArgument
@@ -167,6 +171,16 @@ private fun NevBuddyNav(
     // （只影响背景与 swipeable 的 enabled，不改「禁手势」语义——手势仍由 disableSwipeBack 决定）。
     var systemBackAnimating by remember { mutableStateOf(false) }
 
+    // ===== 返回动画进行中（右划 settle / 系统返回程序化 dismiss）=====
+    // 关键 bug（照搬 Neva 52b2c26 主修复）：dismiss 动画播放期间，前景页虽在平移淡出，
+    // 但仍可被点击。用户若点到退场页的按钮触发 navigate/pop，就会与官方 dismiss 结束时的
+    // onDismissed→popBackStack 竞态——轻则返回栈错乱、背景不再绘制导致界面全黑，
+    // 重则 SaveableStateHolder/entry 状态不一致而崩溃。故动画期间冻结一切导航操作，
+    // 并用透明指针拦截层吞掉触摸。
+    // isAnimationRunning 读的是 swipeable 内部 MutableState（animationTarget），
+    // 动画起止都会触发重组；systemBackAnimating 覆盖反射启动前的置位窗口。
+    val dismissAnimating = swipeState.isAnimationRunning || systemBackAnimating
+
     // 用强类型 Overlay 维护导航历史（null=HOME）。Overlay 的 data class/object 相等性可靠，
     // 避免 NavController.backQueue 私有、以及带参 route 模板匹配的麻烦。
     val overlayHistory = remember { mutableStateListOf<Overlay?>(null) }
@@ -199,7 +213,9 @@ private fun NevBuddyNav(
      * 现在动画改由下方 LaunchedEffect 在重组提交后启动。
      */
     fun animateExitThenPop() {
-        if (!canGoBack || systemBackAnimating) return
+        // dismissAnimating 兼作"动画中"标志：动画期间（含右划 settle）忽略一切返回操作，
+        // 避免二次 dismiss / navigate 与官方 onDismissed 竞态。
+        if (!canGoBack || dismissAnimating) return
         systemBackAnimating = true
     }
 
@@ -219,8 +235,11 @@ private fun NevBuddyNav(
 
     // ===== 同步层 A：ViewModel.overlay（业务真相源）→ NavController 导航栈 =====
     // 只在「非退出动画」时同步前进/业务性跳转；系统返回导致的出栈由官方 dismiss + 同步层 B 处理。
-    LaunchedEffect(overlay, systemBackAnimating) {
-        if (systemBackAnimating) return@LaunchedEffect
+    // 用 dismissAnimating（含右划 settle）做冻结与 key：动画期间退场页按钮若被点到触发 overlay
+    // 变化，不入栈，避免与官方 onDismissed→popBackStack 竞态；动画结束 key 翻转后重新同步，
+    // 关键跳转（登录/登出/token 失效）不会丢，只是延后到动画结束。
+    LaunchedEffect(overlay, dismissAnimating) {
+        if (dismissAnimating) return@LaunchedEffect
         syncNavStack(overlay)
     }
 
@@ -330,6 +349,37 @@ private fun NevBuddyNav(
                 scope.launch {
                     pagerState.animateScrollToPage(pagerState.currentPage - 1)
                 }
+            }
+
+            // ===== 返回动画期间的透明指针拦截层（照搬 Neva 52b2c26 主修复）=====
+            // 只在 dismiss 动画期间挂载，绘制在 NavHost 之上（组合树更靠后）。在 Initial
+            // pass 抢先消费所有按下/移动/抬起，阻止点击穿透到正在平移淡出的退场页——
+            // 那会触发退场页按钮的 navigate/pop，与官方 onDismissed→popBackStack 竞态，
+            // 造成界面全黑甚至崩溃。
+            // 不会阻挡右划手势本身：静止/跟手阶段 isAnimationRunning=false 时不挂载；
+            // 只有 settle 动画（手指已松开）或系统返回程序化 dismiss 时才存在，此时动画
+            // 由 animateTo 驱动、不再依赖指针事件，消费触摸不影响动画完成。
+            if (dismissAnimating) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                // Initial pass 从上层往下层分发，这里最先拿到 down；
+                                // 立即 consume，使下层退场页在 Main pass 看到的 down
+                                // 已消费，clickable 因 requireUnconsumed 不成立而不响应。
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial,
+                                )
+                                down.consume()
+                                do {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    event.changes.forEach { it.consume() }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        },
+                )
             }
         }
 

@@ -37,7 +37,7 @@ internal fun ConversationList(state: UiState, onNew: () -> Unit, onOpen: (String
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(list) }) { padding ->
         ShapeAwareScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = padding + PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 32.dp)) {
+            contentPadding = padding + PaddingValues(horizontal = 12.dp)) {
             item(key = "header") {
                 ListHeader { Text(s.tabTasks, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
             }

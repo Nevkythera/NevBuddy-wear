@@ -141,6 +141,22 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
     override suspend fun reply(id: String, prompt: String, attachments: List<Artifact>) = withContext(Dispatchers.IO) {
         handledAsks.remove(id)
         setStopped(id, false)
+        // B 链路：会话正在执行时，用 session/steer 把新消息注入「当前这一轮」，
+        // 不打断工具、不开新轮、不取消任务——对齐官方「执行中立即发送」。
+        // 服务端不支持 / steer:false / 超时都软降级回普通 session/prompt。
+        val owner = client.runningOwnerRequest(id)
+        if (owner != null) {
+            val session = runCatching { sessionOf(id) }.getOrNull()
+            if (session != null) {
+                val ack = runCatching { client.steerTurn(session, prompt, attachments, owner) }.getOrNull()
+                if (ack?.steered == true) {
+                    FlowLogger.i("steer", "conv=$id 运行中消息已注入当前轮（owner=${ack.ownerRequestId ?: owner}），不打断、不开新轮")
+                    // 注入成功：本轮仍由原 prompt 的 endTurn 收尾，不 beginTurn、不重置状态。
+                    return@withContext
+                }
+            }
+            FlowLogger.w("steer", "conv=$id steer 未受理，回退普通投递（会开新轮）")
+        }
         updateTask(id) { it.copy(status = TaskStatus.WORKING, error = null, ask = null) }
         startPolling(id)
         deliver(id) {
@@ -584,10 +600,13 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { call() }
+                FlowLogger.i("send", "deliver 完成 conv=$id")
             } catch (e: java.io.IOException) {
                 // A lost response does not mean the accepted task stopped on the server.
+                FlowLogger.w("send", "deliver 连接中断 conv=$id ${e::class.java.simpleName}: ${e.message}")
                 updateTask(id) { it.copy(error = "连接中断，正在重新同步云端进度") }
             } catch (e: Exception) {
+                FlowLogger.e("send", "deliver 失败 conv=$id ${e::class.java.simpleName}: ${e.message}")
                 updateTask(id) {
                     it.copy(status = TaskStatus.FAILED,
                         error = "指令下发失败：" + (e.message ?: e.javaClass.simpleName).take(60))
@@ -657,12 +676,20 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
 
                 val remote = runCatching { client.getConversation(id) }.getOrNull()
                 if (remote == null) {
+                    FlowLogger.w("poll", "conv=$id 轮询失败(返回null) backoff=$backoff")
                     backoff = (backoff * 2).coerceAtMost(maxPollInterval())
                     continue
                 }
                 val stream = client.streamSnapshot(id)?.takeIf { client.hasLink(id) }
                 val polledStatus = remote.status.toTaskStatusOrNull()
                 val remoteStatus = reconciledStatus(id, polledStatus, stream, remote.ask)
+                runCatching {
+                    if (FlowLogger.currentLevel() == FlowLogger.LEVEL_ALL) {
+                        FlowLogger.i("poll", "conv=$id remoteStatus=${remote.status} polled=$polledStatus " +
+                            "streamStatus=${stream?.status} ask=${remote.ask != null || stream?.ask != null} " +
+                            "remoteStatusFinal=$remoteStatus linkAlive=${client.hasLink(id)}")
+                    }
+                }
                 if (remoteStatus == TaskStatus.WORKING) remote.session?.let { sessions[id] = it }
                 updateTask(id) { t ->
                     val status = remoteStatus?.takeUnless {

@@ -28,6 +28,9 @@ internal object SyncDiagnostics {
     }
 
     fun log(tag: String, message: String) {
+        // 同步镜像到分级日志抓取器：所有现有 ACP / resume / snapshot 诊断点，
+        // 打开「全部输出」后一并进入对话流日志，用于还原服务端卡死现场。
+        FlowLogger.i(tag, message)
         val ctx = app ?: return
         val stamp = synchronized(stampFormat) { stampFormat.format(Date()) }
         val line = "[$stamp] [$tag] $message\n"

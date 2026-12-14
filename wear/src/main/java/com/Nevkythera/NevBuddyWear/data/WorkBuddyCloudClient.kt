@@ -466,10 +466,22 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
 
     internal fun streamSnapshot(id: String): AcpSnapshot? = links[id]?.takeIf { it.alive }?.snapshot()
 
-    /** Send on the loaded connection and consume both live updates and the final RPC result. */
-    fun sendPrompt(session: Session, text: String, attachments: List<Artifact> = emptyList()) {
-        val link = linkOf(session.conversationId, session)
-        val loaded = link.session
+    /**
+     * 当前是否有「正在执行的运行轮」可供 steer 注入：连接活着、状态 WORKING、且已捕获到
+     * 服务端归属 id。三者缺一就返回 null，调用方应走普通新轮投递。
+     */
+    internal fun runningOwnerRequest(id: String): String? {
+        val snap = streamSnapshot(id) ?: return null
+        if (snap.status != TaskStatus.WORKING) return null
+        if (snap.ask != null) return null // 等用户回答的轮次走 answerAsk，不 steer
+        return snap.ownerRequestId
+    }
+
+    /** 一段用户消息构造出的 ACP content blocks 及其「原始文本」投影（给 _meta 对账用）。 */
+    private data class ComposedBlocks(val blocks: JSONArray, val sourceBlocks: JSONArray)
+
+    /** 把文字 + 附件统一构造成 ACP content blocks；sendPrompt 与 session/steer 共用。 */
+    private fun composeBlocks(session: Session, text: String, attachments: List<Artifact>): ComposedBlocks {
         val model = settings.selectedModel.ifBlank { DEFAULT_MODEL }
         val blocks = JSONArray()
         val sourceBlocks = JSONArray()
@@ -478,7 +490,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         attachments.forEach { a ->
             val bytes = inlineBytes(a)
             val sandboxPath = bytes?.let {
-                runCatching { uploadToSandbox(loaded, a.name, it) }.getOrNull()
+                runCatching { uploadToSandbox(session, a.name, it) }.getOrNull()
             }
             val block = if (sandboxPath != null && bytes != null) {
                 sandboxPaths += a.name to sandboxPath
@@ -489,27 +501,73 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             blocks.put(block)
             sourceBlocks.put(block)
         }
-
         if (text.isNotBlank()) {
             blocks.put(textBlock(text, model))
             sourceBlocks.put(JSONObject().put("type", "text").put("text", text))
         }
-        if (sandboxPaths.isNotEmpty()) {
-            blocks.put(sandboxPathBlock(sandboxPaths, model))
-        }
+        if (sandboxPaths.isNotEmpty()) blocks.put(sandboxPathBlock(sandboxPaths, model))
+        return ComposedBlocks(blocks, sourceBlocks)
+    }
 
+    /** Send on the loaded connection and consume both live updates and the final RPC result. */
+    fun sendPrompt(session: Session, text: String, attachments: List<Artifact> = emptyList()) {
+        val link = linkOf(session.conversationId, session)
+        val loaded = link.session
+        val composed = composeBlocks(loaded, text, attachments)
         val meta = JSONObject()
             .put("conversationId", session.conversationId)
-            .put("model", model)
-            .put("extra", JSONObject().put("sourceContentBlocks", sourceBlocks))
+            .put("model", settings.selectedModel.ifBlank { DEFAULT_MODEL })
+            .put("extra", JSONObject().put("sourceContentBlocks", composed.sourceBlocks))
         val params = JSONObject()
             .put("sessionId", loaded.sessionId)
             .put("cwd", loaded.cwd.orEmpty())
             .put("mcpServers", JSONArray())
-            .put("prompt", blocks)
+            .put("prompt", composed.blocks)
             .put("_meta", JSONObject().put("codebuddy.ai", meta))
+        FlowLogger.i("send", "session/prompt conv=${session.conversationId} " +
+            "len=${text.length} attachments=${attachments.size} model=${settings.selectedModel.ifBlank { DEFAULT_MODEL }} linkAlive=${link.alive}")
         link.beginTurn(text)
         link.rpc(ACP_PROMPT, params, PROMPT_READ_TIMEOUT)
+    }
+
+    /**
+     * session/steer —— 把新消息注入「正在执行的这一轮」，不打断、不开新轮、不取消工具。
+     * params 对齐官方 ACP 扩展：contentBlocks + 可选 expectedRequestId + clientUserMessageId。
+     * 返回 [SteerAck]（steered / ownerRequestId）；null 表示没拿到可用回执，调用方应软降级到
+     * 普通 session/prompt，绝不打断当前轮。超时/未知错误/-32601 全部软失败。
+     */
+    data class SteerAck(val steered: Boolean, val ownerRequestId: String?)
+
+    fun steerTurn(
+        session: Session,
+        text: String,
+        attachments: List<Artifact> = emptyList(),
+        expectedRequestId: String?
+    ): SteerAck? {
+        val link = links[session.conversationId]?.takeIf { it.alive } ?: run {
+            FlowLogger.w("steer", "conv=${session.conversationId} 无活跃连接，跳过 steer")
+            return null
+        }
+        val loaded = link.session
+        val composed = composeBlocks(loaded, text, attachments)
+        val params = JSONObject().put("contentBlocks", composed.blocks)
+        if (!expectedRequestId.isNullOrBlank()) params.put("expectedRequestId", expectedRequestId)
+        params.put("clientUserMessageId", java.util.UUID.randomUUID().toString())
+        val ack = link.rpcForResult(ACP_STEER, params, STEER_TIMEOUT)
+        if (ack == null) {
+            FlowLogger.w("steer", "conv=${session.conversationId} steer 无回执（超时/错误），降级普通投递")
+            return null
+        }
+        if (ack.has("error")) {
+            FlowLogger.w("steer", "conv=${session.conversationId} steer error=${ack.optJSONObject("error")?.optString("message")?.take(80)}，降级")
+            return null
+        }
+        val result = ack.optJSONObject("result") ?: ack
+        val steered = result.optBoolean("steered", false)
+        val owner = result.optString("ownerRequestId").ifBlank { null }
+        FlowLogger.i("steer", "conv=${session.conversationId} steered=$steered owner=$owner expected=$expectedRequestId")
+        if (steered) link.noteSteeredUserMessage(text)
+        return SteerAck(steered, owner)
     }
 
     private fun textBlock(text: String, model: String): JSONObject = JSONObject()
@@ -1054,6 +1112,12 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
 
         internal fun snapshot(): AcpSnapshot = events.snapshot()
 
+        /** steer 成功后本地落一条用户消息，并抑制服务端随后的 user_message_chunk 回放（不开新轮）。 */
+        internal fun noteSteeredUserMessage(text: String) {
+            events.noteSteeredUserMessage(text)
+            publish()
+        }
+
         /**
          * 回放期提前发布：当已收对话轮数达到用户设置的渲染轮数（historyTurns，>0）时，
          * 绕过 replaying 闸门把当前快照推给 UI 一次，让界面尽早显示这批消息、动画得以熄灭；
@@ -1098,6 +1162,55 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             }
         }
 
+        /**
+         * 逐帧摘要落盘到对话流日志（仅「全部输出」档可见）。
+         * 关键在记录服务端到底推了什么：每帧的 method / sessionUpdate 类型 / status / 终态标记，
+         * 用来定位「agent 已完成但流不推终态」时服务端究竟缺了哪一帧。绝不打印正文，避免泄露隐私。
+         */
+        private fun logFrame(root: JSONObject) {
+            if (FlowLogger.currentLevel() != FlowLogger.LEVEL_ALL) return
+            runCatching {
+                val conv = session.conversationId
+                val method = root.optString("method")
+                val hasId = root.has("id")
+                when {
+                    method.isEmpty() -> {
+                        // RPC 响应：prompt 的 result/error 决定 finishTurn，是终态的关键来源。
+                        val result = root.optJSONObject("result")
+                        val err = root.optJSONObject("error")
+                        FlowLogger.i("sse", "RESP conv=$conv id=${root.optInt("id", -1)} " +
+                            "result=${result != null} err=${err?.optString("message")?.take(80).orEmpty()}")
+                    }
+                    method == "session/endTurn" -> {
+                        val params = root.optJSONObject("params")
+                        FlowLogger.w("sse", "END_TURN conv=$conv reason=${params?.optString("stopReason").orEmpty()} " +
+                            "replaying=$replaying")
+                    }
+                    method == ACP_QUESTION || method.contains("request_permission", ignoreCase = true) ||
+                        method.contains("requestPermission", ignoreCase = true) -> {
+                        FlowLogger.w("sse", "ASK conv=$conv method=$method replaying=$replaying hasId=$hasId")
+                    }
+                    method == "session/update" || method == "sessionUpdate" -> {
+                        val params = root.optJSONObject("params")
+                        val update = params?.optJSONObject("update") ?: params
+                        val kind = update?.optString("sessionUpdate").orEmpty()
+                        val meta = update?.optJSONObject("_meta")
+                        val cb = meta?.optJSONObject("codebuddy.ai")
+                        val state = meta?.optString("codebuddy.ai/status").takeIf { !it.isNullOrBlank() }
+                            ?: cb?.optString("status").orEmpty()
+                        val snapshot = meta?.optBoolean("codebuddy.ai/isSnapshot") == true ||
+                            cb?.optBoolean("isSnapshot") == true
+                        val mode = meta?.optString("codebuddy.ai/mode").orEmpty().ifBlank {
+                            cb?.optString("mode").orEmpty()
+                        }
+                        FlowLogger.i("sse", "UPDATE conv=$conv kind=$kind state=$state " +
+                            "snapshot=$snapshot mode=$mode replaying=$replaying")
+                    }
+                    else -> FlowLogger.i("sse", "METHOD conv=$conv method=$method hasId=$hasId replaying=$replaying")
+                }
+            }
+        }
+
         internal fun receive(data: String) {
             val envelope = runCatching { JSONObject(data) }.getOrNull() ?: return
             // 官方 CA2 通道把 ACP 帧包在 {message: <frame>} 里（历史 JSONL 每轮即此格式）。
@@ -1107,6 +1220,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             val root = envelope.optJSONObject("message")
                 ?.takeIf { it.has("id") || it.has("method") }
                 ?: envelope
+            logFrame(root)
             val id = root.optInt("id", -1)
             if (!root.has("method")) {
                 val request = pending[id] ?: return
@@ -1381,6 +1495,31 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
                 // The server may have accepted the prompt. Only drop this exact transport.
                 close()
                 throw failure
+            } finally {
+                pending.remove(id)
+            }
+        }
+
+        /**
+         * 软失败的 RPC：返回原始响应（含 result/error），超时/IO/不支持一律返回 null，
+         * 绝不 close 连接。给 session/steer 这种「可选增强、失败要能原地降级」的方法用——
+         * 不能像 [rpc] 那样失败就掐断当前正在跑的实时流。
+         */
+        fun rpcForResult(method: String, params: JSONObject, timeoutMs: Int): JSONObject? {
+            if (!alive) return null
+            val id = requestSeq.incrementAndGet()
+            val request = PendingRpc(method)
+            pending[id] = request
+            try {
+                postRpc(url, bearer, connectionId, sessionToken, method, params, timeoutMs, id, ::receive)
+                if (!request.done.await(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    FlowLogger.w("steer", "conv=$session.conversationId $method 等待回执超时 ${timeoutMs}ms（软失败，不断连）")
+                    return null
+                }
+                return request.response
+            } catch (t: Throwable) {
+                FlowLogger.w("steer", "conv=$session.conversationId $method 异常 ${t::class.java.simpleName}: ${t.message?.take(80)}（软失败，不断连）")
+                return null
             } finally {
                 pending.remove(id)
             }
@@ -1707,6 +1846,8 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
          */
         private const val RESUME_TIMEOUT = 12_000
         private const val PROMPT_READ_TIMEOUT = 10 * 60_000
+        /** steer 只是「注入确认」，回执应当很快；短超时便于不支持时快速软降级。 */
+        private const val STEER_TIMEOUT = 10_000
         private const val TRANSFER_TIMEOUT = 60_000
         private const val LINK_READ_TIMEOUT = 10 * 60_000
         private const val CANCEL_TIMEOUT = 8_000
@@ -1730,6 +1871,8 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         private const val ACP_LOAD = "session/load"
         private const val ACP_RESUME = "session/resume"
         private const val ACP_RESOLVE_INTERRUPTION = "_codebuddy.ai/resolveInterruption"
+        /** 向正在执行的轮次注入消息（官方 ACP 扩展，替代「取消重发」）。 */
+        private const val ACP_STEER = "session/steer"
         private const val REQUEST_ID_HEADER = "X-Request-ID"
 
         private val ARTIFACT_URI = Regex("""(?:agent://(?:files/)?|file:///(?:workspace|root)/)[^\s"'\\()\[\]{}<>，。；：！？、]+""")

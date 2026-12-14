@@ -31,6 +31,33 @@ package com.Nevkythera.NevBuddyWear.data
  */
 fun messageFingerprint(m: ChatMessage): String = "${m.role}|${m.text}"
 
+/**
+ * 把 [from] 里已结算的 credits/requestId 回填到 [into] 中 credits 为空的同指纹消息。
+ *
+ * credits 是附加元数据，不属于正文：缓存/回放快照用 role|text 判等取舍时，若某一版
+ * 恰好没带 credits（旧快照、只有最近一轮经实时流结算），整版替换会把历史轮已结算的
+ * 积分抹掉，于是出现「只有最近一轮显示积分」。按正文指纹回填可让积分永不丢失，
+ * 又不改变轮次对齐/正文取舍逻辑。只填空位，不覆盖已结算值。
+ */
+internal fun carryCreditsOver(from: List<ChatMessage>, into: MutableList<ChatMessage>) {
+    if (from.isEmpty()) return
+    val donors = HashMap<String, ChatMessage>()
+    for (m in from) {
+        if (m.role == ChatRole.ASSISTANT && m.credits != null) {
+            donors[messageFingerprint(m)] = m
+        }
+    }
+    if (donors.isEmpty()) return
+    for (i in into.indices) {
+        val m = into[i]
+        if (m.role == ChatRole.ASSISTANT && m.credits == null) {
+            donors[messageFingerprint(m)]?.let { d ->
+                into[i] = m.copy(credits = d.credits, requestId = m.requestId ?: d.requestId)
+            }
+        }
+    }
+}
+
 /** 轮的锚点：该轮首条 USER 的文本；前导轮用一个不可能与真实文本冲突的哨兵值。 */
 private fun turnAnchor(turn: List<ChatMessage>): String =
     turn.firstOrNull()?.takeIf { it.role == ChatRole.USER }?.text ?: "\u0000pre"
@@ -53,9 +80,12 @@ private fun splitTurns(messages: List<ChatMessage>): List<List<ChatMessage>> {
 /**
  * 一轮的信息量：消息条数为主、正文长度为辅。
  * 用它决定「同一轮双方都有时取哪一版」——正在输出被补全、工具状态推进都靠它。
+ * 附加项：带积分的助手消息数——同样完整时优先保留有积分的一版，避免本地缓存
+ * 里已结算的 credits 被无积分的远端回放版覆盖（否则「早些时候的消息积分丢失」）。
  */
 private fun turnScore(turn: List<ChatMessage>): Int =
-    turn.size * 1_000_000 + turn.sumOf { it.text.length }
+    turn.size * 1_000_000 + turn.sumOf { it.text.length } +
+        turn.count { it.role == ChatRole.ASSISTANT && it.credits != null } * 100_000
 
 /**
  * 增量合并：以远端为基底补轮，本地独有/更完整的轮保留。
@@ -92,7 +122,18 @@ fun mergeIncrementalMessages(
             // local[i..matchAt) 是本地特有轮（正在输出/刚发出的），先原样补回。
             for (k in i until matchAt) out += lt[k]
             // 同一轮：信息量大的一版胜出（远端补全 or 本地实时流更靠前）。
-            out += if (turnScore(rTurn) >= turnScore(lt[matchAt])) rTurn else lt[matchAt]
+            val r = rTurn.toMutableList()
+            val l = lt[matchAt]
+            // 积分是附加元数据：胜出版可能缺 credits（远端回放只有最近一轮带值），
+            // 从败者版按正文指纹回填，避免历史轮积分被整版替换抹掉。
+            if (turnScore(r) >= turnScore(l)) {
+                carryCreditsOver(l, r)
+                out += r
+            } else {
+                val winner = l.toMutableList()
+                carryCreditsOver(r, winner)
+                out += winner
+            }
             i = matchAt + 1
         } else {
             // 远端这一轮本地没有：云端新增（含正在执行的那一轮），一并同步进来。

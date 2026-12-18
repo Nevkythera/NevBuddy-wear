@@ -464,14 +464,19 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
      */
     internal var onReplayProgress: ((String, Int, Int) -> Unit)? = null
 
-    internal fun streamSnapshot(id: String): AcpSnapshot? = links[id]?.takeIf { it.alive }?.snapshot()
+    /**
+     * 连接状态的唯一判定入口：只有"连接对象存在且未关闭"时才返回其 reducer 快照。
+     * `alive` 表示连接对象未被 close（读流线程结束 / IO 异常会 close），并不代表
+     * 服务端仍在推进——那属于任务状态层（TaskStates）的职责，不在这里判断。
+     */
+    internal fun liveSnapshot(id: String): AcpSnapshot? = links[id]?.takeIf { it.alive }?.snapshot()
 
     /**
      * 当前是否有「正在执行的运行轮」可供 steer 注入：连接活着、状态 WORKING、且已捕获到
      * 服务端归属 id。三者缺一就返回 null，调用方应走普通新轮投递。
      */
     internal fun runningOwnerRequest(id: String): String? {
-        val snap = streamSnapshot(id) ?: return null
+        val snap = liveSnapshot(id) ?: return null
         if (snap.status != TaskStatus.WORKING) return null
         if (snap.ask != null) return null // 等用户回答的轮次走 answerAsk，不 steer
         return snap.ownerRequestId

@@ -155,6 +155,7 @@ data class UiState(
     /** 本轮同步需对齐的总轮数：增量可精确算出，全量回放期动态收敛。 */
     val syncTurnsTotal: Int = 0,
     val historySyncFailed: Boolean = false,
+    /** 追问在途：sendReply/submitCompose 时点亮，仅表达"这条回复等待云端回执"，不是任务状态的镜像。 */
     val historyBusy: Boolean = false,
     val artifactPreviews: Map<String, ArtifactPreview> = emptyMap(),
     // 工作区目录浏览
@@ -336,7 +337,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         incrementalSyncing = false,
                         historyRefreshing = false,
                         historyProgress = 0,
-                        historyBusy = state.historyBusy && state.activeTask?.status == TaskStatus.WORKING
+                        historyBusy = keepHistoryBusy(state.historyBusy, state.activeTask)
                     )
                 }
             }
@@ -388,7 +389,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             state.copy(tasks = list,
                 history = messages.takeIf { it.isNotEmpty() } ?: state.history,
                 historyLoading = state.historyLoading && messages.isEmpty(),
-                historyBusy = state.historyBusy && active?.status == TaskStatus.WORKING)
+                historyBusy = keepHistoryBusy(state.historyBusy, active))
         }
         prevStatus = list.associate { it.id to it.status }
     }
@@ -757,7 +758,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 historySyncFailed = result.isFailure,
                 incrementalSyncing = if (withOverlay) false else state.incrementalSyncing,
                 historyProgress = 0,
-                historyBusy = state.historyBusy && current?.status == TaskStatus.WORKING
+                historyBusy = keepHistoryBusy(state.historyBusy, current)
             )
         }
         return result.isSuccess
@@ -1465,6 +1466,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         /** 详情页打开期间回拉历史的间隔。 */
         private const val HISTORY_REFRESH_INTERVAL = 3_000L
+
+        /**
+         * 回复在途标志的唯一收敛规则：[UiState.historyBusy] 只在当前任务仍处于执行态时保留，
+         * 任务一旦终结即熄灭，避免"已完成却仍显示待回复转圈"。
+         * 实时流 / 轮询 / 列表三条回调路径共用此函数，杜绝各处重复表达式漂移。
+         */
+        fun keepHistoryBusy(historyBusy: Boolean, active: Task?): Boolean =
+            historyBusy && active?.status == TaskStatus.WORKING
     }
 }
 

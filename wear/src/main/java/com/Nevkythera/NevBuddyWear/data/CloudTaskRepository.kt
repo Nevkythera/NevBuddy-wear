@@ -91,7 +91,12 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
             var finalMessages: List<ChatMessage>? = null
             var terminal = false
             updateTask(id) { task ->
-                val status = TaskStates.resolve(null, snapshot.status, id in stoppedIds) ?: task.status
+                val status = TaskStates.reconcile(
+                    remote = null,
+                    stream = snapshot.status,
+                    streamAsk = snapshot.ask != null,
+                    stopped = id in stoppedIds,
+                ) ?: task.status
                 if (status in setOf(TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.STOPPED) &&
                     snapshot.messages.isNotEmpty()
                 ) {
@@ -361,7 +366,7 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
             withTimeoutOrNull(1_000L) {
                 while (incrementalSyncing.get()) kotlinx.coroutines.delay(20)
             }
-            // 状态先取：reloadHistory 会关掉旧连接，之后 streamSnapshot 拿不到实时 ask。
+            // 状态先取：reloadHistory 会关掉旧连接，之后 liveSnapshot 拿不到实时 ask。
             refreshRemoteState(id)
             // 清缓存：全量要以云端完整回放为准，不让累积缓存的旧内容残留。
             if (settings.cloudMessageCacheEnabled) settings.messageCache.clear(id)
@@ -396,7 +401,7 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
         val remote = withContext(Dispatchers.IO) {
             runCatching { client.getConversation(id) }.getOrNull()
         } ?: return false
-        val stream = client.streamSnapshot(id)?.takeIf { client.hasLink(id) }
+        val stream = client.liveSnapshot(id)
         val remoteStatus = remote.status.toTaskStatusOrNull()
         val reconciled = reconciledStatus(id, remoteStatus, stream, remote.ask)
         if (reconciled == TaskStatus.WORKING) remote.session?.let { sessions[id] = it }
@@ -680,7 +685,7 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
                     backoff = (backoff * 2).coerceAtMost(maxPollInterval())
                     continue
                 }
-                val stream = client.streamSnapshot(id)?.takeIf { client.hasLink(id) }
+                val stream = client.liveSnapshot(id)
                 val polledStatus = remote.status.toTaskStatusOrNull()
                 val remoteStatus = reconciledStatus(id, polledStatus, stream, remote.ask)
                 runCatching {
@@ -750,6 +755,11 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
         _tasks.update { list -> list.map { if (it.id == id) transform(it) else it } }
     }
 
+    /**
+     * 统一的状态合成入口（委托 TaskStates.reconcile）。三条路径共用同一套优先级：
+     * stopped > 流提问(BLOCKED) > 流状态 > REST 状态；"已答复的 BLOCKED"按 WORKING 处理。
+     * 这里只负责把 repo 侧的 handledAsk 事实折算成布尔，不再自己复刻优先级。
+     */
     private fun reconciledStatus(
         id: String,
         remoteStatus: TaskStatus?,
@@ -757,13 +767,16 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
         remoteAsk: AskQuestion?,
         stopped: Boolean = id in stoppedIds
     ): TaskStatus? {
-        if (stopped) return TaskStatus.STOPPED
-        if (stream?.ask != null) return TaskStatus.BLOCKED
         val handled = handledAsks[id]
-        val stillHandled = handled != null &&
+        val blockedButHandled = handled != null &&
             (remoteAsk?.requestId == null || remoteAsk.requestId == handled.requestId)
-        val status = if (remoteStatus == TaskStatus.BLOCKED && stillHandled) TaskStatus.WORKING else remoteStatus
-        return TaskStates.resolve(status, stream?.status)
+        return TaskStates.reconcile(
+            remote = remoteStatus,
+            stream = stream?.status,
+            streamAsk = stream?.ask != null,
+            blockedButHandled = blockedButHandled,
+            stopped = stopped,
+        )
     }
 
     private fun merge(local: List<Task>, remote: List<WorkBuddyCloudClient.RemoteConversation>): List<Task> {
@@ -774,7 +787,7 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
             val l = localById[r.id] ?: return@map r
             val remoteStatus = TaskStates.parse(conversation.status)
             val keepStopped = r.id in stoppedIds || (l.status == TaskStatus.STOPPED && remoteStatus == TaskStatus.WORKING)
-            val stream = client.streamSnapshot(r.id)
+            val stream = client.liveSnapshot(r.id)
             val status = reconciledStatus(r.id, remoteStatus, stream, r.ask, keepStopped)
                 ?: l.status
             r.copy(

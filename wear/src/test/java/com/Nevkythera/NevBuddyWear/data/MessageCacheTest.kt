@@ -112,4 +112,17 @@ class MessageCacheTest {
         c.clear("conv-1")
         assertTrue(c.messages("conv-1").isEmpty())
     }
+
+    @Test
+    fun `pending 发送状态不持久化，重启后视为已发送`() {
+        val c = cache()
+        // 乐观插入的用户消息带 pending=true（发送中）。
+        c.replace("conv-1", listOf(ChatMessage(ChatRole.USER, "正在发送", pending = true)))
+        c.flush()
+        // 新实例从磁盘读回：pending 不落盘，默认 false（已发送），重启后不会卡在「发送中」。
+        val reloaded = MessageCache(dir())
+        val rows = reloaded.messages("conv-1")
+        assertEquals(1, rows.size)
+        assertTrue(!rows[0].pending)
+    }
 }

@@ -27,6 +27,10 @@ interface LocalizedStrings {
     val historyUnavailable: String
     val syncHistory: String
     val syncedNoNew: String
+    /** 第二页「同步会话」二次确认弹窗标题：重新连接云端会话并完整回放。 */
+    val confirmReconnectSession: String
+    /** 重新连接确认弹窗的副标题/说明。 */
+    val confirmReconnectHint: String
     val emptyTasks: String
     val notLoggedInHint: String
     val loginNow: String
@@ -59,6 +63,7 @@ interface LocalizedStrings {
     val thoughtLabel: String
     val expandThought: String
     val collapseThought: String
+    val openThoughtDetail: String
     // 云端产物 / 工作区
     val cloudArtifacts: String
     val browseWorkspace: String
@@ -78,16 +83,54 @@ interface LocalizedStrings {
     val newline: String
     val listenFailed: String
     val micUnavailable: String
-    // 项目页
+    // 云端项目（BETA）
     val addProjectTitle: String
     val addProjectButton: String
     val projectName: String
-    val projectCommand: String
+    /** 项目指令（项目内任务继承的全局规则）。 */
+    val projectInstruction: String
+    val projectInstructionHint: String
     val createProject: String
-    val runProject: String
     val deleteProject: String
     val confirmDeleteProject: String
-    val emptyProjects: String
+    val emptyProjectsCloud: String
+    val projectsLoginHint: String
+    val projectsLoadingHint: String
+    val refreshProjects: String
+    val projectMembersLabel: String
+    val projectCloudTag: String
+    val projectSendHint: String
+    // 项目详情与子页（BETA）
+    val projectDetailTitle: String
+    val projectEntryActivity: String
+    val projectEntryTasks: String
+    val projectEntryAutomations: String
+    val projectEntryPlan: String
+    val projectEntryDrive: String
+    val projectActivityHint: String
+    val projectTasksHint: String
+    val projectAutomationsHint: String
+    val projectPlanHint: String
+    val projectDriveHint: String
+    val projectDriveConnected: String
+    val projectDriveNotConnected: String
+    val projectDriveEmpty: String
+    val projectDriveUp: String
+    val projectDriveEmptyDir: String
+    val projectEmptyActivity: String
+    val projectEmptyTasks: String
+    val projectEmptyAutomations: String
+    val projectEmptyPlan: String
+    val projectLoadingContent: String
+    val projectAutomationEnabled: String
+    val projectAutomationPaused: String
+    // 重命名
+    val renameSessionTitle: String
+    val renameProjectTitle: String
+    val renameNameLabel: String
+    val renameConfirm: String
+    val renameSessionHint: String
+    val renameProjectHint: String
     // 设置页
     val profileTitle: String
     val loginTitle: String
@@ -121,6 +164,12 @@ interface LocalizedStrings {
     val historyTurns: String
     val historyTurnsAll: String
     val showEarlier: String
+    /** 折叠组内「展开更早的 N 个步骤」入口文本，%1$d 填数量。 */
+    val expandMoreSteps: String
+    /** 全过程独立页标题。 */
+    val stepsDetailTitle: String
+    /** 全过程页空态。 */
+    val stepsDetailEmpty: String
     val theme: String
     val language: String
     val fontSize: String
@@ -217,6 +266,8 @@ private object ZhStrings : LocalizedStrings {
     override val historyUnavailable = "会话暂未同步，正在重连"
     override val syncHistory = "同步对话"
     override val syncedNoNew = "已检查，没有新消息"
+    override val confirmReconnectSession = "重新连接云端会话？"
+    override val confirmReconnectHint = "将断开并重连，完整回放历史消息"
     override val notLoggedInHint = "登录后即可下发云端任务"
     override val loginNow = "立即登录"
     override val statusThinking = "思考中"
@@ -248,6 +299,7 @@ private object ZhStrings : LocalizedStrings {
     override val thoughtLabel = "思考过程"
     override val expandThought = "展开思考过程"
     override val collapseThought = "收起思考过程"
+    override val openThoughtDetail = "查看思考过程详情"
     override val cloudArtifacts = "云端产物"
     override val browseWorkspace = "浏览工作区"
     override val workspaceTitle = "工作区目录"
@@ -265,15 +317,50 @@ private object ZhStrings : LocalizedStrings {
     override val newline = "换行"
     override val listenFailed = "没听清，请重试"
     override val micUnavailable = "语音输入不可用"
-    override val addProjectTitle = "新建项目"
-    override val addProjectButton = "添加项目"
+    override val addProjectTitle = "新建云端项目"
+    override val addProjectButton = "新建项目"
     override val projectName = "项目名称"
-    override val projectCommand = "命令"
+    override val projectInstruction = "项目指令"
+    override val projectInstructionHint = "项目内任务继承的规则（可留空）"
     override val createProject = "创建项目"
-    override val runProject = "运行"
     override val deleteProject = "删除"
     override val confirmDeleteProject = "删除该项目？"
-    override val emptyProjects = "还没有项目\n点上方「添加项目」创建"
+    override val emptyProjectsCloud = "还没有云端项目\n点上方「新建项目」创建"
+    override val projectsLoginHint = "请先登录 WorkBuddy"
+    override val projectsLoadingHint = "正在加载项目…"
+    override val refreshProjects = "刷新项目"
+    override val projectMembersLabel = "成员 "
+    override val projectCloudTag = "云端项目"
+    override val projectSendHint = "在此项目下发起任务"
+    override val projectDetailTitle = "项目详情"
+    override val projectEntryActivity = "成员动态"
+    override val projectEntryTasks = "任务列表"
+    override val projectEntryAutomations = "自动化任务"
+    override val projectEntryPlan = "计划"
+    override val projectEntryDrive = "网盘"
+    override val projectActivityHint = "最近发生的事"
+    override val projectTasksHint = "项目下的任务"
+    override val projectAutomationsHint = "定时与自动执行"
+    override val projectPlanHint = "待办与里程碑"
+    override val projectDriveHint = "项目文件资料"
+    override val projectDriveConnected = "网盘已连接"
+    override val projectDriveNotConnected = "网盘未连接"
+    override val projectDriveEmpty = "网盘暂不可用\n请确认已连接网盘"
+    override val projectDriveUp = "← 返回上级"
+    override val projectDriveEmptyDir = "此文件夹为空"
+    override val projectEmptyActivity = "暂无动态"
+    override val projectEmptyTasks = "暂无任务\n可在项目详情里发起"
+    override val projectEmptyAutomations = "暂无自动化任务"
+    override val projectEmptyPlan = "暂无待办计划"
+    override val projectLoadingContent = "正在加载…"
+    override val projectAutomationEnabled = "运行中"
+    override val projectAutomationPaused = "已暂停"
+    override val renameSessionTitle = "重命名会话"
+    override val renameProjectTitle = "重命名项目"
+    override val renameNameLabel = "新名称"
+    override val renameConfirm = "确认重命名"
+    override val renameSessionHint = "修改会话标题"
+    override val renameProjectHint = "修改项目名称"
     override val profileTitle = "个人资料"
     override val loginTitle = "登录 WorkBuddy"
     override val loginSubtitle = "手机号 + 短信验证码"
@@ -305,6 +392,9 @@ private object ZhStrings : LocalizedStrings {
     override val historyTurns = "一次渲染多少轮"
     override val historyTurnsAll = "全部"
     override val showEarlier = "显示更早的消息"
+    override val expandMoreSteps = "展开更早的 %1\$d 个步骤"
+    override val stepsDetailTitle = "全过程"
+    override val stepsDetailEmpty = "暂无步骤记录"
     override val theme = "主题"
     override val language = "语言"
     override val fontSize = "字体大小"
@@ -399,6 +489,8 @@ private object EnStrings : LocalizedStrings {
     override val historyUnavailable = "Chat not synced. Reconnecting…"
     override val syncHistory = "Sync conversation"
     override val syncedNoNew = "Checked, no new messages"
+    override val confirmReconnectSession = "Reconnect cloud session?"
+    override val confirmReconnectHint = "Disconnect and reconnect, replaying full history"
     override val notLoggedInHint = "Sign in to dispatch cloud tasks"
     override val loginNow = "Sign in"
     override val statusThinking = "Thinking"
@@ -430,6 +522,7 @@ private object EnStrings : LocalizedStrings {
     override val thoughtLabel = "Thoughts"
     override val expandThought = "Expand thoughts"
     override val collapseThought = "Collapse thoughts"
+    override val openThoughtDetail = "View thought details"
     override val cloudArtifacts = "Cloud files"
     override val browseWorkspace = "Browse workspace"
     override val workspaceTitle = "Workspace"
@@ -447,15 +540,50 @@ private object EnStrings : LocalizedStrings {
     override val newline = "New line"
     override val listenFailed = "Didn't catch that, try again"
     override val micUnavailable = "Voice input unavailable"
-    override val addProjectTitle = "New project"
-    override val addProjectButton = "Add project"
+    override val addProjectTitle = "New cloud project"
+    override val addProjectButton = "New project"
     override val projectName = "Project name"
-    override val projectCommand = "Command"
+    override val projectInstruction = "Instruction"
+    override val projectInstructionHint = "Rules inherited by tasks (optional)"
     override val createProject = "Create"
-    override val runProject = "Run"
     override val deleteProject = "Delete"
     override val confirmDeleteProject = "Delete this project?"
-    override val emptyProjects = "No projects yet\nTap Add above to create"
+    override val emptyProjectsCloud = "No cloud projects yet\nTap New above to create"
+    override val projectsLoginHint = "Please sign in to WorkBuddy first"
+    override val projectsLoadingHint = "Loading projects…"
+    override val refreshProjects = "Refresh projects"
+    override val projectMembersLabel = "Members "
+    override val projectCloudTag = "Cloud project"
+    override val projectSendHint = "Start a task in this project"
+    override val projectDetailTitle = "Project"
+    override val projectEntryActivity = "Activity"
+    override val projectEntryTasks = "Tasks"
+    override val projectEntryAutomations = "Automations"
+    override val projectEntryPlan = "Plan"
+    override val projectEntryDrive = "Drive"
+    override val projectActivityHint = "What happened recently"
+    override val projectTasksHint = "Tasks in this project"
+    override val projectAutomationsHint = "Scheduled & automated"
+    override val projectPlanHint = "Todos & milestones"
+    override val projectDriveHint = "Project files"
+    override val projectDriveConnected = "Drive connected"
+    override val projectDriveNotConnected = "Drive not connected"
+    override val projectDriveEmpty = "Drive unavailable\nMake sure it is connected"
+    override val projectDriveUp = "← Go up"
+    override val projectDriveEmptyDir = "This folder is empty"
+    override val projectEmptyActivity = "No activity yet"
+    override val projectEmptyTasks = "No tasks yet\nStart one from project details"
+    override val projectEmptyAutomations = "No automations yet"
+    override val projectEmptyPlan = "No todos yet"
+    override val projectLoadingContent = "Loading…"
+    override val projectAutomationEnabled = "Active"
+    override val projectAutomationPaused = "Paused"
+    override val renameSessionTitle = "Rename chat"
+    override val renameProjectTitle = "Rename project"
+    override val renameNameLabel = "New name"
+    override val renameConfirm = "Confirm rename"
+    override val renameSessionHint = "Edit chat title"
+    override val renameProjectHint = "Edit project name"
     override val profileTitle = "Profile"
     override val loginTitle = "Sign in WorkBuddy"
     override val loginSubtitle = "Phone + SMS code"
@@ -487,6 +615,9 @@ private object EnStrings : LocalizedStrings {
     override val historyTurns = "Turns rendered at once"
     override val historyTurnsAll = "All"
     override val showEarlier = "Show earlier messages"
+    override val expandMoreSteps = "Show %1\$d earlier steps"
+    override val stepsDetailTitle = "Full process"
+    override val stepsDetailEmpty = "No steps recorded"
     override val theme = "Theme"
     override val language = "Language"
     override val fontSize = "Font size"

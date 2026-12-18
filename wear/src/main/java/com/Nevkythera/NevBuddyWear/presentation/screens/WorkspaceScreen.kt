@@ -44,6 +44,7 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.Nevkythera.NevBuddyWear.data.Artifact
 import com.Nevkythera.NevBuddyWear.presentation.EmptyHint
+import com.Nevkythera.NevBuddyWear.presentation.plus
 import com.Nevkythera.NevBuddyWear.presentation.LocalStrings
 import com.Nevkythera.NevBuddyWear.presentation.rememberClickHaptic
 import com.Nevkythera.NevBuddyWear.vm.AppViewModel
@@ -64,13 +65,14 @@ fun WorkspaceScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) { rotaryFocus.requestFocus() }
 
     ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp),
-        scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) {
+        scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().rotaryScrollable(
                 RotaryScrollableDefaults.behavior(listState), rotaryFocus
             ),
-            contentPadding = PaddingValues(horizontal = 12.dp),
+            // 用 ScreenScaffold 传入的 padding：top 含 TimeText 预留。
+            contentPadding = padding + PaddingValues(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             item(key = "header") {

@@ -33,6 +33,7 @@ import androidx.wear.compose.material3.*
 import com.Nevkythera.NevBuddyWear.data.CloudSettings
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
+import com.Nevkythera.NevBuddyWear.presentation.plus
 import com.Nevkythera.NevBuddyWear.presentation.theme.NevBuddyTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -149,11 +150,12 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
         settingsUnavailable = true
     }
     BackHandler { goBack() }
-    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = state, contentPadding = PaddingValues(0.dp)) {
+    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = state, contentPadding = PaddingValues(0.dp)) { padding ->
         ShapeAwareScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize()
             .testTag(if (listing == null) "picker-loading" else "picker:${folder?.absolutePath.orEmpty()}"),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp)) {
+            // 用 ScreenScaffold 传入的 padding：top 含 TimeText 预留。
+            contentPadding = padding + PaddingValues(horizontal = 12.dp)) {
             item { ListHeader { Text(if (imagesOnly) { if (zh) "选择图片" else "Choose image" } else { if (zh) "选择文件" else "Choose file" }) } }
             if (folder != null) {
                 item { Text(folder.absolutePath, style = MaterialTheme.typography.bodySmall) }

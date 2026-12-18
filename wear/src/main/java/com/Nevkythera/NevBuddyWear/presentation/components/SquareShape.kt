@@ -110,6 +110,96 @@ fun ShapeAwareScrollIndicator(state: LazyListState) {
 }
 
 /**
+ * 同上，TransformingLazyColumn 版本（会话页使用）。
+ * 方屏掰直虫条沿用官方 TransformingLazyColumnStateAdapter 的小数索引算法，
+ * 保证 position/size 与官方圆屏 ScrollIndicator 完全同相。
+ */
+@Composable
+fun ShapeAwareScrollIndicator(state: androidx.wear.compose.foundation.lazy.TransformingLazyColumnState) {
+    if (LocalSquareShape.current) {
+        Box(Modifier.fillMaxSize()) { StraightTransformingScrollIndicator(state) }
+    } else {
+        ScrollIndicator(state)
+    }
+}
+
+/** 方屏直线虫条：TransformingLazyColumn 版本（算法照搬官方 adapter，画法复用 DrawStraightIndicator）。 */
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun BoxScope.StraightTransformingScrollIndicator(
+    state: androidx.wear.compose.foundation.lazy.TransformingLazyColumnState,
+) {
+    val colors = ScrollIndicatorDefaults.colors()
+    val overscrollEffect = rememberOverscrollEffect()
+    val reduceMotion = LocalReduceMotion.current
+
+    // 小数首/末可见项索引：照搬官方 TransformingLazyColumnStateAdapter（line 930-970）。
+    fun decimalFirstIndex(info: androidx.wear.compose.foundation.lazy.TransformingLazyColumnLayoutInfo): Float =
+        info.visibleItems.firstOrNull()?.let { first ->
+            val isFirst = first.index == 0
+            val extra = if (isFirst) info.beforeContentPadding else 0
+            val size = (first.offset - extra).coerceAtMost(0).toFloat()
+            val fraction = size / (first.transformedHeight + extra).coerceAtLeast(1).toFloat()
+            first.index.toFloat() - fraction
+        } ?: 0f
+
+    fun decimalLastIndex(info: androidx.wear.compose.foundation.lazy.TransformingLazyColumnLayoutInfo): Float =
+        info.visibleItems.lastOrNull()?.let { last ->
+            val isLast = last.index == info.totalItemsCount - 1
+            val extra = if (isLast) info.afterContentPadding else 0
+            val size = (info.viewportSize.height - last.offset).coerceIn(0, last.transformedHeight + extra)
+            val fraction = size.toFloat() / (last.transformedHeight + extra).coerceAtLeast(1).toFloat()
+            last.index.toFloat() + fraction
+        } ?: 0f
+
+    val fractionCache = remember { FractionCache() }
+    fun sizeFraction(info: androidx.wear.compose.foundation.lazy.TransformingLazyColumnLayoutInfo): Float {
+        if (info.visibleItems.isEmpty()) return 0f
+        if (fractionCache.previousItemsCount != info.totalItemsCount) {
+            fractionCache.previousItemsCount = info.totalItemsCount
+            fractionCache.sizeFraction = ((decimalLastIndex(info) - decimalFirstIndex(info)) /
+                info.totalItemsCount.toFloat().coerceAtLeast(1f))
+                .coerceIn(MIN_SIZE_FRACTION, MAX_SIZE_FRACTION)
+        }
+        return fractionCache.sizeFraction
+    }
+
+    fun applyOverscroll(size: Float): Float {
+        val fraction = readOverscrollFraction(overscrollEffect)
+        if (fraction == 0f || reduceMotion) return size
+        val atEdge = (fraction < 0f && !state.canScrollForward) ||
+            (fraction > 0f && !state.canScrollBackward)
+        return if (atEdge) {
+            (size - OVERSCROLL_SHRINK_FRACTION *
+                OVERSCROLL_EASING.transform(fraction.absoluteValue.coerceAtMost(1f)))
+                .coerceIn(0f, 1f)
+        } else size
+    }
+
+    val positionAnim = remember { Animatable(0f) }
+    val sizeAnim = remember { Animatable(0f) }
+    LaunchedEffect(state) {
+        var skipFirst = true
+        snapshotFlow {
+            val info = state.layoutInfo
+            val first = decimalFirstIndex(info)
+            val distanceFromEnd = info.totalItemsCount - decimalLastIndex(info)
+            val position = if (first + distanceFromEnd == 0f) 0f
+                else (first / (first + distanceFromEnd)).coerceIn(0f, 1f)
+            Pair(position, applyOverscroll(sizeFraction(info)))
+        }.collectLatest { (pos, size) ->
+            if (skipFirst) {
+                positionAnim.snapTo(pos); sizeAnim.snapTo(size); skipFirst = false
+            } else {
+                launch { positionAnim.animateTo(pos, animationSpec = ScrollIndicatorDefaults.PositionAnimationSpec) }
+                launch { sizeAnim.animateTo(size, animationSpec = ScrollIndicatorDefaults.PositionAnimationSpec) }
+            }
+        }
+    }
+    DrawStraightIndicator(colors, positionAnim.value, sizeAnim.value)
+}
+
+/**
  * 方屏直线虫条（官方 M3E 掰直，动画/fraction 完全照搬官方 [ScrollIndicator] / Neva 最新实现）。
  *
  * 关键 bug 修复：旧版用「离散首项 index / total」算 position，划到底时 first 最大只到

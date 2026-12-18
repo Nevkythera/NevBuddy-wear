@@ -65,8 +65,17 @@ fun MorphingRingIndicator(
     color: Color,
     diameter: Dp = 48.dp,
     strokeWidth: Dp? = null,
+    /** 动画速度倍率：1f 为正常；<1f 慢放（调试/展示用）。默认 1f 不影响生产调用。 */
+    speed: Float = 1f,
 ) {
     val effectiveStroke = strokeWidth ?: (diameter * 0.08f)
+    val safeSpeed = speed.coerceIn(0.1f, 10f)
+    val rotationMs = (ROTATION_DURATION_MS / safeSpeed).toInt().coerceAtLeast(16)
+    val morphStepMs = (MORPH_STEP_MS / safeSpeed).toInt().coerceAtLeast(4)
+    val morphMs = morphStepMs * MORPH_STEPS
+    val morphDeformMs = (morphStepMs * 0.25f).toInt().coerceAtLeast(1).coerceAtMost(morphStepMs)
+    val headTailMs = (HEAD_TAIL_DURATION_MS / safeSpeed).toInt().coerceAtLeast(16)
+    val tailDelayMs = (TAIL_DELAY_MS / safeSpeed).toInt().coerceIn(1, headTailMs - 1)
 
     // 4 形状序列（对齐 APK）：12 顶点圆、4/8/5 角星（innerRadius 0.4/0.6/0.7），normalized 保证尺寸一致。
     val shapes = remember {
@@ -106,7 +115,7 @@ fun MorphingRingIndicator(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(ROTATION_DURATION_MS, easing = LinearEasing),
+            animation = tween(rotationMs, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
     )
@@ -118,13 +127,13 @@ fun MorphingRingIndicator(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = MORPH_DURATION_MS
+                durationMillis = morphMs
                 for (i in 0 until MORPH_STEPS) {
-                    val stepStart = i * MORPH_STEP_MS
-                    val stepEnd = (i + 1) * MORPH_STEP_MS
+                    val stepStart = i * morphStepMs
+                    val stepEnd = (i + 1) * morphStepMs
                     val target = (i + 1) / MORPH_STEPS.toFloat()
                     if (i == 0) 0f at stepStart
-                    target at (stepStart + MORPH_DEFORM_MS) using MORPH_EASING
+                    target at (stepStart + morphDeformMs) using MORPH_EASING
                     target at stepEnd
                 }
             },
@@ -138,9 +147,9 @@ fun MorphingRingIndicator(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = HEAD_TAIL_DURATION_MS
+                durationMillis = headTailMs
                 0f at 0 using MORPH_EASING
-                1f at HEAD_TAIL_DURATION_MS
+                1f at headTailMs
             },
             repeatMode = RepeatMode.Restart,
         ),
@@ -153,10 +162,10 @@ fun MorphingRingIndicator(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = HEAD_TAIL_DURATION_MS
+                durationMillis = headTailMs
                 0f at 0 using MORPH_EASING
-                0f at TAIL_DELAY_MS using MORPH_EASING
-                1f at HEAD_TAIL_DURATION_MS
+                0f at tailDelayMs using MORPH_EASING
+                1f at headTailMs
             },
             repeatMode = RepeatMode.Restart,
         ),

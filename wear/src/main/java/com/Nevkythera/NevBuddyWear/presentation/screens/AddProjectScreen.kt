@@ -33,7 +33,7 @@ import com.Nevkythera.NevBuddyWear.presentation.plus
 import com.Nevkythera.NevBuddyWear.presentation.rememberClickHaptic
 import com.Nevkythera.NevBuddyWear.vm.AppViewModel
 
-/** 新建项目（覆盖页）：项目名称 + 命令 + 创建按钮，创建后留在项目页。 */
+/** 新建云端项目（覆盖页）：项目名称 + 项目指令 + 创建按钮，创建后回到项目页。 */
 @Composable
 fun AddProjectScreen(
     actions: AppViewModel,
@@ -43,7 +43,7 @@ fun AddProjectScreen(
     val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
     var name by remember { mutableStateOf("") }
-    var command by remember { mutableStateOf("") }
+    var instruction by remember { mutableStateOf("") }
 
     ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = listState, modifier = modifier,
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
@@ -84,19 +84,19 @@ fun AddProjectScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         ,
-                    label = { Text(s.projectCommand) }
+                    label = { Text(s.projectInstruction) }
                 )
             }
             item {
                 FieldInput(
-                    value = command,
-                    onValueChange = { command = it },
-                    hint = s.projectCommand,
+                    value = instruction,
+                    onValueChange = { instruction = it },
+                    hint = s.projectInstructionHint,
                     singleLine = false,
                     maxLines = 4,
                     modifier = Modifier
                         .fillMaxWidth()
-                        
+
                 )
             }
             item {
@@ -106,9 +106,9 @@ fun AddProjectScreen(
                 Button(
                     onClick = {
                         haptic()
-                        actions.addProject(name, command)
+                        actions.addProject(name, instruction)
                     },
-                    enabled = name.isNotBlank() && command.isNotBlank(),
+                    enabled = name.isNotBlank(),
                     modifier = Modifier
                         .fillMaxWidth()
                         ,

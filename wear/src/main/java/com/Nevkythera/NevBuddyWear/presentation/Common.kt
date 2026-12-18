@@ -13,8 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -29,8 +27,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -42,7 +38,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.runtime.Composable
@@ -50,12 +45,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,14 +57,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -333,6 +320,22 @@ fun FieldInput(
 }
 
 /**
+ * 会话流卡片统一圆角。
+ * - [card]：助手正文 / 思考 / 步骤组 / 实时思考 / 提问 / 等待卡片等所有非用户卡片共用小圆角。
+ * - [userBubble]：用户消息气泡，右下角为直角、其余小圆角，模拟对话泡的尾巴。
+ */
+internal object ChatShapes {
+    private const val Radius = 12
+    val card = RoundedCornerShape(Radius.dp)
+    val userBubble = RoundedCornerShape(
+        topStart = Radius.dp,
+        topEnd = Radius.dp,
+        bottomEnd = 0.dp,
+        bottomStart = Radius.dp,
+    )
+}
+
+/**
  * 对话消息：用户 / 助手正文使用灰色容器；思考过程和工具调用采用弱化样式。
  * 工具调用条目学官方移动端：扳手图标 + 等宽命令 + 右侧执行状态。
  */
@@ -346,10 +349,17 @@ fun MessageBubble(
      * 思考过程/工具/中间正文（折叠组展开后的 step）一律 false，避免每张卡都挂积分。
      */
     showCredits: Boolean = false,
+    /**
+     * 是否处于「思考中」阶段。仅助手总结卡片传 true，此时在卡片左下角显示呼吸形变环；
+     * 调用工具或输出正文（总结）阶段为 false，不显示。
+     */
+    thinking: Boolean = false,
+    /** 点击思考分片：打开独立详情页查看全文（携带该分片文本）。 */
+    onOpenThought: (String) -> Unit = {},
 ) {
     val copy = rememberCopyText()
     when (message.role) {
-        ChatRole.THOUGHT -> ThoughtCard(message.text, copy, modifier, showThoughts)
+        ChatRole.THOUGHT -> ThoughtCard(message.text, copy, onOpenThought, modifier)
         ChatRole.TOOL -> ToolCallRow(message.text, copy, modifier)
         else -> {
             // 用户消息用 Material You（莫奈）强调色高亮，与助手的灰色容器明确区分；
@@ -361,6 +371,7 @@ fun MessageBubble(
                 onLongClick = { copy(message.text) },
                 onLongClickLabel = LocalStrings.current.copyTextLabel,
                 modifier = modifier.fillMaxWidth(),
+                shape = if (isUser) ChatShapes.userBubble else ChatShapes.card,
                 colors = CardDefaults.cardColors(
                     containerColor = if (isUser) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.surfaceContainer,
@@ -374,6 +385,20 @@ fun MessageBubble(
                 if (message.role == ChatRole.ASSISTANT) {
                     Column {
                         com.Nevkythera.NevBuddyWear.presentation.components.MarkdownText(message.text)
+                        // 「思考中」指示器：贴在助手总结卡片右下角，仅深度思考阶段显示。
+                        // 「思考中」状态完全由这个形变环组件承担，不再挂文字卡。
+                        // 调用工具 / 输出正文时不显示——由外层按 isThinkingNow 判定后传入。
+                        if (thinking) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                com.Nevkythera.NevBuddyWear.presentation.components.MorphingRingIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    diameter = 16.dp,
+                                )
+                            }
+                        }
                         // 积分消耗只挂在「该轮最终回答」卡片（showCredits=true）；
                         // 思考过程卡 / 工具行 / 折叠组展开的中间正文一律不显示，避免每张卡都挂。
                         // 本轮积分消耗：右下角弱化的「已消耗 X.XX ✨」，来自 ACP usage 通知（仅本轮，已排除会话累计）。
@@ -426,10 +451,33 @@ fun MessageBubble(
                         }
                     }
                 } else {
-                    Text(
-                        message.text,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    // 用户消息：正文右下角叠加投递状态——发送中圆环 / 已发送 ✓。
+                    // 用 Box + BottomEnd 贴住气泡右下角，正文预留尾部 padding 避免与图标重叠。
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            message.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(end = 18.dp)
+                        )
+                        if (message.pending) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(top = 2.dp)
+                                    .size(13.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(13.dp)
+                                    .padding(top = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -529,39 +577,35 @@ private fun ToolCallRow(
 }
 
 /**
- * 思考过程：可折叠卡片（默认收起，学官方移动端）。
- * 标题行是「思考过程」+ 展开箭头，展开后显示灰色小字全文。
+ * 思考过程卡片：点击整卡进入独立详情页查看全文（不再原地展开）。
+ * 卡片只显示「思考过程」标题行 + 右侧箭头提示「可进入」，不预览正文——
+ * 短内容若显示一行预览就等于把全文铺开，视觉上像默认展开，故一律收起。长按复制全文。
  */
 @Composable
 private fun ThoughtCard(
     text: String,
     copy: (String) -> Unit,
+    onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
-    showThoughts: Boolean = false
 ) {
     val s = LocalStrings.current
-    // showThoughts 全局开关决定思考分片默认是否展开（移植自 CloudBuddy）。
-    var expanded by rememberSaveable(showThoughts) { mutableStateOf(showThoughts) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val surface = MaterialTheme.colorScheme.surfaceContainer
-    val highlight = when {
-        pressed -> 0.15f
-        expanded -> 0.07f
-        else -> 0f
-    }
-    val background by animateColorAsState(Color.White.copy(alpha = highlight).compositeOver(surface))
+    val background by animateColorAsState(
+        Color.White.copy(alpha = if (pressed) 0.15f else 0f).compositeOver(surface)
+    )
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(ChatShapes.card)
             .background(background)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
-                onClickLabel = if (expanded) s.collapseThought else s.expandThought,
-                onClick = { expanded = !expanded },
+                onClickLabel = s.openThoughtDetail,
+                onClick = { onOpen(text) },
                 onLongClick = { copy(text) },
                 onLongClickLabel = s.copyTextLabel
             )
@@ -587,18 +631,10 @@ private fun ThoughtCard(
                 modifier = Modifier.weight(1f)
             )
             Icon(
-                if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (expanded) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text.trim(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -628,8 +664,13 @@ fun StepsGroup(
      * 的步骤卡片继续显示异步加载微光。历史已完成轮调用方不传 true，故不会闪。
      */
     executing: Boolean = false,
+    /** 组内思考分片点击进入独立详情页（携带该分片文本）。 */
+    onOpenThought: (String) -> Unit = {},
+    /** 点「展开更早的 N 个步骤」跳到全过程独立页（不再原地铺开）。 */
+    onOpenAll: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val s = LocalStrings.current
     val facts = remember(steps) { stepsFacts(steps) }
     val accent = when {
         facts.failed -> MaterialTheme.colorScheme.error
@@ -645,8 +686,8 @@ fun StepsGroup(
         rotation.animateTo(if (expanded) 180f else 0f, animationSpec = tween(300))
     }
 
-    var showAll by rememberSaveable(groupKey) { mutableStateOf(false) }
-    val page = remember(steps, showAll) { pageSteps(steps, showAll) }
+    // 会话卡内只铺最近一页；更早的步骤点顶部入口跳到「全过程」独立页看全，不再原地 showAll。
+    val page = remember(steps) { pageSteps(steps, false) }
     val animateToggle = !facts.busy
 
     // 用自绘容器替代 Wear Card：Wear Material3 的 Card 内部施加了
@@ -656,7 +697,7 @@ fun StepsGroup(
     // 扫过正在执行中的步骤卡片。组内有工具在跑(facts.running)或整个会话正在执行
     // 当前轮(executing)都算执行中——后者覆盖工具间隙（思考 / 写正文）这类卡片。
     val shimmering = facts.running || executing
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = ChatShapes.card
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -764,14 +805,14 @@ fun StepsGroup(
                 ) {
                     if (page.hidden > 0) {
                         Text(
-                            "展开更早的 ${page.hidden} 个步骤",
+                            String.format(java.util.Locale.US, s.expandMoreSteps, page.hidden),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { showAll = true }.padding(vertical = 2.dp)
+                            modifier = Modifier.clickable { onOpenAll() }.padding(vertical = 2.dp)
                         )
                     }
                     page.rows.forEach { step ->
-                        MessageBubble(step, showThoughts = showThoughts)
+                        MessageBubble(step, showThoughts = showThoughts, onOpenThought = onOpenThought)
                     }
                 }
             }
@@ -781,179 +822,68 @@ fun StepsGroup(
 
 /**
  * 实时思考卡片：整轮折叠 + 开启「显示实时思考过程」时，把最新一轮正在产出的深度思考
- * 从折叠组领出，作为会话底部的独立卡片。
+ * 从折叠组领出，作为会话底部的独立入口卡片。
  *
- * - 默认展开，展开/收起动画复用 [StepsGroup] 的箭头翻转 + 高度过渡；
- * - 正文用固定约 5 行高的文字滚动容器，默认定位在最底部，思考文本换行增长时实时跟随；
- * - 「回到底部」图标按钮常驻显示（避免随滚动状态反复重组），点击恢复跟随；
- * - 只有用户手指直接按在文字容器上滑动才暂停跟随，滑动外层对话列表不影响其定位。
+ * 点击整卡进入独立详情页——动态输出（逐字渐显 + 自动跟随）与 FAB 回底都在详情页实现，
+ * 会话里这张卡只保留「正在思考…」标题 + 进行中指示，不预览正文（短内容一行预览会让
+ * 卡片看起来像默认展开），一律收起，点击进详情页看动态全文。
  */
 @Composable
 fun LiveThoughtCard(
     text: String,
     modifier: Modifier = Modifier,
+    onClick: () -> Unit = {},
 ) {
     val s = LocalStrings.current
-    var expanded by rememberSaveable { mutableStateOf(true) }
-    val rotation = remember { Animatable(0f) }
-    LaunchedEffect(expanded) {
-        rotation.animateTo(if (expanded) 180f else 0f, animationSpec = tween(300))
-    }
-
-    // 逐字渐显：head 是「已推进到的字符数」整数计数，可略微超过 text.length 以便末尾字最终稳定为不透明。
-    // 性能要点（修复卡顿/延迟）：
-    // - 不用逐帧 Animatable：固定 ~8 帧 × 40ms 追平，时长与字数解耦；帧数少、重组次数低。
-    // - 只渲染 head 之前的字符，未显现字符不进入 AnnotatedString / 不参与排版。
-    // - 仅末尾 fadeWindow 个字带阶梯 alpha，其余整段 append，Span 数量恒定。
-    val fadeWindow = 4
-    var head by remember { mutableStateOf(0) }
-    LaunchedEffect(text) {
-        val target = text.length + fadeWindow // 多推进 fadeWindow 让末尾字淡入后稳定为实色
-        if (target < head) {
-            head = target // 新一轮文本骤减：snap 归位
-            return@LaunchedEffect
-        }
-        val frames = 8
-        while (head < target) {
-            val step = maxOf(1, (target - head + frames - 1) / frames)
-            head = minOf(target, head + step)
-            delay(40)
-        }
-    }
-
-    val scrollState = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    // 是否跟随底部：默认跟随。仅当用户手指直接按在文字容器上时才评估暂停/恢复；
-    // 滑动外层对话列表不会触发该手势，文字容器定位保持不变。
-    var followBottom by remember { mutableStateOf(true) }
-
-    // 思考文本增长时定位到底部（仅在跟随模式下）。用 scrollTo 而非 animateScrollTo，
-    // 避免持续滚动动画与逐字渐显的重组相互竞争造成卡顿。
-    LaunchedEffect(text, expanded) {
-        if (expanded && followBottom && scrollState.maxValue > 0) {
-            scrollState.scrollTo(scrollState.maxValue)
-        }
-    }
-    // 展开瞬间也定位到底部。
-    LaunchedEffect(expanded) {
-        if (expanded && scrollState.maxValue > 0) scrollState.scrollTo(scrollState.maxValue)
-    }
-
-    val cardShape = RoundedCornerShape(16.dp)
-    Box(
-        modifier = modifier
+    val copy = rememberCopyText()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val background by animateColorAsState(
+        Color.White.copy(alpha = if (pressed) 0.15f else 0f).compositeOver(surface)
+    )
+    Column(
+        modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clip(ChatShapes.card)
+            .background(background)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = s.openThoughtDetail,
+                onClick = onClick,
+                onLongClickLabel = s.copyTextLabel,
+                onLongClick = { copy(text) }
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Column {
-            // 标题行：与 StepsGroup 同款布局，点击整行展开/收起。
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = rotation.value },
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Icon(
-                    Icons.Rounded.Psychology,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    s.liveThoughtTitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            AnimatedVisibility(
-                visible = expanded,
-                modifier = Modifier.fillMaxWidth(),
-                enter = expandVertically(expandFrom = Alignment.Top),
-                exit = shrinkVertically(shrinkTowards = Alignment.Top),
-            ) {
-                Column(modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)) {
-                    // 约 5 行高的文字滚动容器：固定高度 + verticalScroll。
-                    // pointerInput 只监听「手指直接按在文字容器上」的手势：按下/拖动时按当前
-                    // 位置评估是否跟随底部。滑动外层对话列表不会触发它，故文字容器定位保持不变。
-                    // 用 awaitPointerEvent 观察而不消耗事件，拖动仍交给 verticalScroll 正常处理。
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(110.dp)
-                            .pointerInput(Unit) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    // 按在文字容器上即暂停跟随，允许自由查看；抬手时若停在底部则恢复。
-                                    followBottom = false
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        if (event.changes.none { it.pressed }) break
-                                    }
-                                    followBottom = scrollState.value >= scrollState.maxValue - 8
-                                }
-                            }
-                            .verticalScroll(scrollState)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .padding(8.dp)
-                    ) {
-                        // 逐字 alpha 渐显渲染：只取 head 之前的「已显现」字符，未显现字不进入文本，
-                        // 不参与排版。alpha 按「距推进头 head 的距离」计算：刚显现的字最淡，
-                        // 随 head 继续推进逐渐变实（head 会多走 fadeWindow 让末尾字最终稳定为实色）。
-                        // 仅末尾 fadeWindow 个字带 Span，其余整段 append，Span 数量恒定。
-                        val baseColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        val shown = head.coerceIn(0, text.length)
-                        val fadeStart = (head - fadeWindow).coerceAtLeast(0).coerceAtMost(shown)
-                        val fadeText = buildAnnotatedString {
-                            if (fadeStart > 0) append(text.substring(0, fadeStart))
-                            for (i in fadeStart until shown) {
-                                val alpha = ((head - i).toFloat() / fadeWindow.toFloat()).coerceIn(0f, 1f)
-                                if (alpha >= 1f) {
-                                    append(text[i])
-                                } else {
-                                    withStyle(SpanStyle(color = baseColor.copy(alpha = alpha))) {
-                                        append(text[i])
-                                    }
-                                }
-                            }
-                        }
-                        Text(
-                            fadeText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = baseColor
-                        )
-                    }
-                    // 「回到底部」按钮常驻显示：避免 atBottom derivedStateOf 随滚动反复重组。
-                    Spacer(Modifier.height(4.dp))
-                    FilledTonalIconButton(
-                        onClick = {
-                            followBottom = true
-                            if (scrollState.maxValue > 0) {
-                                scope.launch { scrollState.scrollTo(scrollState.maxValue) }
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.CenterHorizontally).size(30.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = s.backToBottom,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Psychology,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                s.liveThoughtTitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

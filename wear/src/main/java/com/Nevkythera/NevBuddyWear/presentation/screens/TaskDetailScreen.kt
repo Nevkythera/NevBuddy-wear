@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
@@ -30,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.compose.ui.focus.FocusRequester
@@ -64,6 +64,8 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.HorizontalPageIndicator
@@ -79,16 +81,22 @@ import com.Nevkythera.NevBuddyWear.data.FoldMode
 import com.Nevkythera.NevBuddyWear.data.TaskStatus
 import com.Nevkythera.NevBuddyWear.data.projectTimeline
 import com.Nevkythera.NevBuddyWear.data.countTimelineTurns
+import com.Nevkythera.NevBuddyWear.data.isThinkingNow
 import com.Nevkythera.NevBuddyWear.presentation.StepsGroup
+import com.Nevkythera.NevBuddyWear.presentation.components.ChatItemSurface
 import com.Nevkythera.NevBuddyWear.presentation.components.MorphingRingIndicator
+import com.Nevkythera.NevBuddyWear.presentation.components.chatItemTransformationEnabled
+import com.Nevkythera.NevBuddyWear.presentation.components.rememberChatTransformationSpec
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import com.Nevkythera.NevBuddyWear.presentation.components.nevaShimmer
 import com.Nevkythera.NevBuddyWear.presentation.components.nevaShimmerBehindContent
+import com.Nevkythera.NevBuddyWear.presentation.ChatShapes
 import com.Nevkythera.NevBuddyWear.presentation.InputBar
 import com.Nevkythera.NevBuddyWear.presentation.LiveThoughtCard
 import com.Nevkythera.NevBuddyWear.presentation.LocalStrings
 import com.Nevkythera.NevBuddyWear.presentation.MessageBubble
+import com.Nevkythera.NevBuddyWear.presentation.plus
 import com.Nevkythera.NevBuddyWear.presentation.rememberClickHaptic
 import com.Nevkythera.NevBuddyWear.presentation.statusLabelOf
 import com.Nevkythera.NevBuddyWear.vm.AppViewModel
@@ -151,17 +159,17 @@ private fun TaskConversation(
     modifier: Modifier
 ) {
     val pagerState = rememberPagerState(initialPage = 0) { TASK_DETAIL_PAGE_COUNT }
-    val conversationListState = rememberScalingLazyListState()
+    // 会话页（第 0 页）用官方 TransformingLazyColumn + 内置表冠（requestFocusOnHierarchyActive），
+    // 无需手动 FocusRequester / rotaryScrollable。控制页（第 1 页）仍是 ScalingLazyColumn，
+    // 保留手动焦点跟随。
+    val conversationListState = androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState()
     val controlListState = rememberScalingLazyListState()
-    val conversationRotaryFocus = remember { FocusRequester() }
     val controlRotaryFocus = remember { FocusRequester() }
 
-    // 表冠焦点跟随当前页：只让可见页接管 rotary 滚动。
+    // 表冠焦点跟随当前页：会话页由 TLC 内部按 hierarchy active 自动接管；
+    // 控制页沿用手动 FocusRequester，仅在其可见时请求焦点。
     LaunchedEffect(pagerState.currentPage) {
-        when (pagerState.currentPage) {
-            0 -> conversationRotaryFocus.requestFocus()
-            1 -> controlRotaryFocus.requestFocus()
-        }
+        if (pagerState.currentPage == 1) controlRotaryFocus.requestFocus()
     }
 
     Box(modifier.fillMaxSize()) {
@@ -172,7 +180,6 @@ private fun TaskConversation(
                     task = task,
                     actions = actions,
                     listState = conversationListState,
-                    rotaryFocus = conversationRotaryFocus
                 )
                 1 -> ControlPage(
                     state = state,
@@ -229,8 +236,7 @@ private fun ConversationPage(
     state: com.Nevkythera.NevBuddyWear.vm.UiState,
     task: com.Nevkythera.NevBuddyWear.data.Task,
     actions: AppViewModel,
-    listState: ScalingLazyListState,
-    rotaryFocus: FocusRequester,
+    listState: androidx.wear.compose.foundation.lazy.TransformingLazyColumnState,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
@@ -248,10 +254,20 @@ private fun ConversationPage(
     // 实时思考领出：仅整轮折叠 + 开关开启 + 会话执行中才生效，把最新一轮深度思考领出到底部卡片。
     val showLiveThought = state.foldMode == FoldMode.WHOLE && state.liveThought &&
         task.status == TaskStatus.WORKING
-    val timeline = remember(state.history, state.foldMode, effectiveTurns, showLiveThought) {
+    // 「思考中」判定：任务执行中且当前轮最后一条非空消息是深度思考分片。
+    // 调工具 / 输出正文 / 轮次结束均为 false。上移到投影前，用于让「最终回答卡」在
+    // 思考阶段以空壳显现（承载呼吸环），而不是另挂一张占位卡。
+    val thinkingNow = remember(state.history, task.status) {
+        isThinkingNow(state.history, task.status == TaskStatus.WORKING)
+    }
+    // 思考阶段由带呼吸环的最终回答卡承担「思考中」指示，抑制额外的占位卡，避免两张卡并存。
+    // 调工具/输出正文等 thinkingNow=false 的在途阶段仍显示占位卡。
+    val showPendingCard = showPendingReply && !thinkingNow
+    val timeline = remember(state.history, state.foldMode, effectiveTurns, showLiveThought, thinkingNow) {
         projectTimeline(
             state.history, state.foldMode, recentTurns = effectiveTurns,
             liveThought = showLiveThought,
+            thinking = thinkingNow,
         )
     }
     // 渲染窗口诊断：定位「设了 2 轮却显示几十轮」。record 到同步诊断日志，随会话切换/窗口变化刷新。
@@ -269,31 +285,22 @@ private fun ConversationPage(
             timeline.lastOrNull { it is ChatItem.Steps }?.key
         } else null
     }
-    // 当前执行轮已产出的最终回答 key：任务进行中且本轮已有助手正文时，最后一条
-    // finalAnswer 就属于当前轮。它不显示积分——连扫光占位也不渲染（用户要求执行中
-    // 当前任务隐藏文案、不占位）。一旦任务完成（status 非 WORKING）该 key 变 null，
-    // 积分随 credits 结算自然显现，历史轮积分始终照常显示。
-    val activeFinalAnswerKey = remember(timeline, state.history, task.status) {
-        if (task.status == TaskStatus.WORKING) {
-            val lastUser = state.history.indexOfLast {
-                it.role == com.Nevkythera.NevBuddyWear.data.ChatRole.USER
-            }
-            val currentTurnHasAnswer = state.history.subList(lastUser + 1, state.history.size)
-                .any {
-                    it.role == com.Nevkythera.NevBuddyWear.data.ChatRole.ASSISTANT &&
-                        it.text.isNotBlank()
-                }
-            if (currentTurnHasAnswer) {
-                timeline.lastOrNull { it is ChatItem.Single && it.finalAnswer }?.key
-            } else null
+    // 当前执行轮的最终回答卡 key。思考阶段投影会为当前轮注入一张空的最终回答卡，
+    // 正文落地后同一张卡换成正文（两者共用轮级 key：msg:{turn}:final）。
+    // 执行中不显示积分（连扫光占位都不渲染）；任务完成后 key 变 null，积分随 credits 结算自然显现。
+    // 用当前轮号精确匹配，避免当前轮尚无 final 卡时误取到历史轮的卡、把历史积分藏掉。
+    val activeFinalAnswerKey = remember(timeline, totalTurns, task.status) {
+        if (task.status == TaskStatus.WORKING && totalTurns > 0) {
+            val key = "msg:${totalTurns - 1}:final"
+            if (timeline.any { it.key == key }) key else null
         } else null
     }
     // 会话页内 LATEST_MESSAGE 之前的 item 数（header/sync/error/actions/artifacts/workspace 已移至第 1 页）。
     // 折叠后条目数以 timeline 为准（投影会把一轮里的多个步骤收成一个）。
     val conversationEndIndex =
         (if (loadingEmptyHistory || waitingForFirstMessage) 1 else timeline.size) +
-            (if (showPendingReply) 1 else 0) +
-            (if (hasEarlier) 1 else 0) // 「显示更早」入口占一个 item
+        (if (showPendingCard) 1 else 0) +
+        (if (hasEarlier) 1 else 0) // 「显示更早」入口占一个 item
     // 迁移后会话页末项就是 LATEST_MESSAGE（停止/产物/工作区卡片已移到第 1 页），
     // 不再需要旧版「把末尾锚点顶到距底 reserve、给后面的卡片腾位置」的推算：
     // 滚到物理底部（canScrollForward == false）即视为「在最新」，与容器锚点/缩放无关。
@@ -336,24 +343,31 @@ private fun ConversationPage(
         if (hasConversation && followLatest) scrollToLatest()
     }
 
+    // 逐 item 形变：官方 TransformingLazyColumn 的「近大远小/边缘淡出」由每个 item 自己套
+    // transformedHeight + SurfaceTransformation 实现。平铺开关开启时关闭形变。
+    val itemTransformEnabled = chatItemTransformationEnabled()
+    val transformSpec = rememberChatTransformationSpec()
     ScreenScaffold(
         scrollState = listState,
         modifier = modifier,
         contentPadding = PaddingValues(0.dp),
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         timeText = { ShapeAwareTimeText() }
-    ) {
-        ShapeAwareScalingLazyColumn(
+    ) { padding ->
+        // 官方 TransformingLazyColumn：表冠由容器内置（requestFocusOnHierarchyActive），
+        // 无需手动 FocusRequester / rotaryScrollable。这里仅保留 NestedScrollConnection
+        // 追踪「手动上滑暂停跟随」，以及 onPreRotaryScrollEvent 感知表冠开始滚动。
+        TransformingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(scrollTracker)
                 .onPreRotaryScrollEvent {
                     rotaryScrolling = true
                     followLatest = false
-                    false
-                }
-                .rotaryScrollable(RotaryScrollableDefaults.behavior(listState), rotaryFocus),
+                    false // 不消费，交由 TLC 内置 rotaryScrollable 处理
+                },
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(
+            // top 用 ScreenScaffold 传入的 padding（含 TimeText 预留），bottom 留给输入条/分页条。
+            contentPadding = padding + PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
                 bottom = ChatConversationBottomInset
@@ -363,86 +377,98 @@ private fun ConversationPage(
             if (loadingEmptyHistory) {
                 item(key = "loading-placeholder") { Spacer(Modifier.height(1.dp)) }
             } else if (waitingForFirstMessage) {
-                // 正在执行中（等待首条消息）：卡片铺 Neva 微光，亮带在内容之下、不铺灰底。
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .nevaShimmerBehindContent(RoundedCornerShape(16.dp))
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            s.statusThinking + "…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
+                // 正在执行中（等待首条消息）：不再显示「思考中」文字卡——思考状态由形变环
+                // 指示器组件承担（卡片右下角），与最终回答卡里的指示器保持一致。
+                item(key = "thinking-shell") {
+                    ChatItemSurface(transformSpec, itemTransformEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(ChatShapes.card)
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .nevaShimmerBehindContent(ChatShapes.card)
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            com.Nevkythera.NevBuddyWear.presentation.components.MorphingRingIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                diameter = 20.dp,
+                            )
+                        }
                     }
                 }
             } else {
                 // 渲染窗口之外的更早历史：点一次再多展开一页（每次 +historyTurns 轮）。
                 if (hasEarlier) {
                     item(key = "show-earlier") {
-                        FilledTonalButton(
-                            onClick = { extraTurns += state.historyTurns.coerceAtLeast(1) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(s.showEarlier, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        ChatItemSurface(transformSpec, itemTransformEnabled) {
+                            FilledTonalButton(
+                                onClick = { extraTurns += state.historyTurns.coerceAtLeast(1) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(s.showEarlier, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
                         }
                     }
                 }
+                // 思考分片点击进入独立详情页：历史分片传快照文本（live=false），
+                // 实时思考传所属轮次（live=true，详情页跟随 history 动态输出）。
+                val openHistoryThought: (String) -> Unit = { thoughtText ->
+                    actions.openThoughtDetail(task.id, thoughtText, live = false)
+                }
                 items(timeline, key = { it.key }) { item ->
-                    when (item) {
-                        is ChatItem.Single -> MessageBubble(
-                            item.message,
-                            showThoughts = state.showThoughts,
-                            // 当前执行轮的最终回答不显示积分（连占位都不渲染）；执行完成后自然显现。
-                            showCredits = item.finalAnswer && item.key != activeFinalAnswerKey,
-                        )
-                        is ChatItem.Steps -> {
-                            val expanded = state.stepsExpanded[item.key] ?: !state.collapseSteps
-                            StepsGroup(
-                                steps = item.steps,
-                                expanded = expanded,
+                    ChatItemSurface(transformSpec, itemTransformEnabled) {
+                        when (item) {
+                            is ChatItem.Single -> MessageBubble(
+                                item.message,
                                 showThoughts = state.showThoughts,
-                                groupKey = item.key,
-                                executing = item.key == activeStepsKey,
-                                onToggle = { actions.toggleSteps(item.key, !expanded) }
+                                // 当前执行轮的最终回答不显示积分（连占位都不渲染）；执行完成后自然显现。
+                                showCredits = item.finalAnswer && item.key != activeFinalAnswerKey,
+                                // 思考中：只在当前轮的最终回答卡片左下角显示呼吸环；
+                                // 调用工具 / 输出正文时 thinkingNow=false，历史轮也不显示。
+                                thinking = thinkingNow && item.key == activeFinalAnswerKey,
+                                onOpenThought = openHistoryThought,
+                            )
+                            is ChatItem.Steps -> {
+                                val expanded = state.stepsExpanded[item.key] ?: !state.collapseSteps
+                                StepsGroup(
+                                    steps = item.steps,
+                                    expanded = expanded,
+                                    showThoughts = state.showThoughts,
+                                    groupKey = item.key,
+                                    executing = item.key == activeStepsKey,
+                                    onToggle = { actions.toggleSteps(item.key, !expanded) },
+                                    onOpenThought = openHistoryThought,
+                                    // 顶部「展开更早的 N 个步骤」→ 跳全过程独立页，整页展示该组完整步骤。
+                                    onOpenAll = { actions.openStepsDetail(task.id, item.turn, item.ordinal) },
+                                )
+                            }
+                            // 从折叠组领出的最新一轮实时思考：作为 timeline 末项出现在页面最底部。
+                            is ChatItem.LiveThought -> LiveThoughtCard(
+                                item.text,
+                                onClick = { actions.openThoughtDetail(task.id, item.text, live = true, turn = item.turn) }
                             )
                         }
-                        // 从折叠组领出的最新一轮实时思考：作为 timeline 末项出现在页面最底部。
-                        is ChatItem.LiveThought -> LiveThoughtCard(item.text)
                     }
                 }
                 // 追问等待云端回复：正在执行中的卡片，铺 Neva 微光（亮带在内容之下）。
-                if (showPendingReply) {
+                // 不再显示「思考中」文字/转圈——等待态由右下角的形变环组件统一承担。
+                if (showPendingCard) {
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .nevaShimmerBehindContent(RoundedCornerShape(16.dp))
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
+                        ChatItemSurface(transformSpec, itemTransformEnabled) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                                    .clip(ChatShapes.card)
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .nevaShimmerBehindContent(ChatShapes.card)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.CenterEnd
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    s.statusThinking,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                com.Nevkythera.NevBuddyWear.presentation.components.MorphingRingIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    diameter = 20.dp,
                                 )
                             }
                         }
@@ -451,7 +477,9 @@ private fun ConversationPage(
             }
             if (ask != null) {
                 item(key = ASK_CARD) {
-                    AskCard(ask, state.busy) { picks -> actions.answerAsk(ask, picks) }
+                    ChatItemSurface(transformSpec, itemTransformEnabled) {
+                        AskCard(ask, state.busy) { picks -> actions.answerAsk(ask, picks) }
+                    }
                 }
             }
             item(key = LATEST_MESSAGE) { Spacer(Modifier.height(1.dp)) }
@@ -483,6 +511,8 @@ private fun ControlPage(
     val haptic = rememberClickHaptic()
     val copy = com.Nevkythera.NevBuddyWear.presentation.rememberCopyText()
     var artifactsExpanded by rememberSaveable { mutableStateOf(false) }
+    // 「同步会话」二次确认：强制重连会中断当前流并重放历史，需用户显式确认。
+    var confirmReconnect by remember { mutableStateOf(false) }
 
     ScreenScaffold(
         scrollState = listState,
@@ -490,13 +520,14 @@ private fun ControlPage(
         contentPadding = PaddingValues(0.dp),
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         timeText = { ShapeAwareTimeText() }
-    ) {
+    ) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
                 .rotaryScrollable(RotaryScrollableDefaults.behavior(listState), rotaryFocus),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(
+            // top 用 ScreenScaffold 传入的 padding（含 TimeText 预留），bottom 留给输入条/分页条。
+            contentPadding = padding + PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
                 bottom = ChatBottomInset
@@ -505,7 +536,7 @@ private fun ControlPage(
             // 1) 对话标题（含状态）
             item(key = "header") {
                 TitleCard(
-                    onClick = {},
+                    onClick = { haptic(); actions.openRenameSession(task.id, task.title) },
                     onLongClick = { copy(task.title) },
                     onLongClickLabel = s.copyTextLabel,
                     title = {
@@ -562,11 +593,10 @@ private fun ControlPage(
                 FilledTonalButton(onClick = actions::retryHistory, modifier = Modifier.fillMaxWidth(),
                     label = { Text(s.historyUnavailable) }, secondaryLabel = { Text(s.retry) })
             }
-            // 执行中也显示：增量拉取先走会话详情接口刷新权威状态（不重建连接、不打断输出），
-            // 因此执行中同步能拉到 WORKING/ask 等最新状态，无需再隐藏。
+            // 强制重连会中断当前流、完整回放历史，点击先弹二次确认。
             item(key = "sync-history") {
                 FilledTonalButton(
-                    onClick = actions::pullRefreshHistory,
+                    onClick = { haptic(); confirmReconnect = true },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(s.syncHistory) }
                 )
@@ -661,6 +691,26 @@ private fun ControlPage(
             }
         }
     }
+
+    // 二次确认：强制重连云端会话（关旧连接 → session/load 完整回放）。
+    if (confirmReconnect) {
+        AlertDialog(
+            visible = true,
+            onDismissRequest = { confirmReconnect = false },
+            confirmButton = {
+                AlertDialogDefaults.ConfirmButton(onClick = {
+                    confirmReconnect = false
+                    haptic()
+                    actions.pullRefreshHistory()
+                })
+            },
+            dismissButton = {
+                AlertDialogDefaults.DismissButton(onClick = { confirmReconnect = false })
+            },
+            title = { Text(s.confirmReconnectSession) },
+            text = { Text(s.confirmReconnectHint) },
+        )
+    }
 }
 
 /**
@@ -671,77 +721,26 @@ private fun ControlPage(
  *   故与 CloudBuddy 一致只报已收到条数，不显示分母。
  * 该层在分页宿主的绘制顺序中位于输入条 / 分页条之下，不会遮挡前端按钮。
  */
-@Composable
-private fun FullScreenLoadingOverlay(
-    received: Int,
-    syncedTurns: Int,
-    totalTurns: Int,
-    modifier: Modifier = Modifier,
-) {
-    val alpha = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { alpha.animateTo(1f, animationSpec = tween(300)) }
-    Box(
-        modifier = modifier
-            .alpha(alpha.value)
-            // 全量遮罩消费全部触摸：加载期间底下 Pager 横滑 / 列表滚动不穿透。
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        event.changes.forEach { it.consume() }
-                    }
-                }
-            }
-            .background(MaterialTheme.colorScheme.background)
-            .nevaShimmer(shape = RectangleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            MorphingRingIndicator(color = MaterialTheme.colorScheme.primary, diameter = 33.dp)
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = if (received > 0) "已收到 $received 条" else "正在载入历史记录",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            SyncTurnsLine(syncedTurns, totalTurns)
-        }
-    }
-}
-
-/** 「已同步 X / Y 轮」第二行：全局累计条数下方。Y=0 时只显示 X。 */
-@Composable
-private fun SyncTurnsLine(syncedTurns: Int, totalTurns: Int) {
-    if (syncedTurns <= 0 && totalTurns <= 0) return
-    val text = if (totalTurns > syncedTurns) "已同步 $syncedTurns / $totalTurns 轮"
-               else "已同步 $syncedTurns 轮"
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
 /**
- * 增量同步半透明遮罩（与 [FullScreenLoadingOverlay] 同款异步动画）：
- * - 半透明黑色压暗（可透出下方对话内容），整屏铺 nevaShimmer 微光 + 变形圆环；
- * - 通过 pointerInput 拦截并消费所有触摸（按下 / 移动 / 抬起），阻止 Pager 横滑与列表滚动穿透；
- * - 绘制顺序在第 0 页会话之上、分页条 / 输入条之下，前端按钮仍可点。
+ * 异步加载遮罩（唯一实现）：两种触发场景（空历史全屏 / 增量同步）共用同一套半透明样式——
+ * 半透明黑底压暗（透出下方内容）、整屏 nevaShimmer 微光 + 变形圆环、白色文字；
+ * 通过 pointerInput 在所有 pass 上 consume，阻止 Pager 横滑与列表滚动穿透。
+ *
+ * @param idleText 未收到消息时的提示文案（全屏「正在载入历史记录」/ 增量「正在同步会话」）。
  */
 @Composable
-private fun IncrementalSyncOverlay(
+private fun LoadingOverlay(
     received: Int,
     syncedTurns: Int,
     totalTurns: Int,
+    idleText: String,
     modifier: Modifier = Modifier,
 ) {
     val alpha = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { alpha.animateTo(1f, animationSpec = tween(300)) }
+    LaunchedEffect(idleText) { alpha.animateTo(1f, animationSpec = tween(300)) }
     Box(
         modifier = modifier
             .alpha(alpha.value)
-            // 消费全部触摸事件：遮罩激活期间底下对话不可滚动 / 不可点，且触摸不穿透。
-            // 用 awaitPointerEventScope 在所有 pass 上 consume，彻底阻断 Pager/列表的命中。
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -758,7 +757,7 @@ private fun IncrementalSyncOverlay(
             MorphingRingIndicator(color = MaterialTheme.colorScheme.primary, diameter = 33.dp)
             Spacer(Modifier.height(10.dp))
             Text(
-                text = if (received > 0) "已收到 $received 条" else "正在同步会话",
+                text = if (received > 0) "已收到 $received 条" else idleText,
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White
             )
@@ -772,6 +771,24 @@ private fun IncrementalSyncOverlay(
     }
 }
 
+/** 空历史首次加载 / 手动同步：半透明遮罩，样式与 [IncrementalSyncOverlay] 一致。 */
+@Composable
+private fun FullScreenLoadingOverlay(
+    received: Int,
+    syncedTurns: Int,
+    totalTurns: Int,
+    modifier: Modifier = Modifier,
+) = LoadingOverlay(received, syncedTurns, totalTurns, "正在载入历史记录", modifier)
+
+/** 进入会话首轮增量同步：半透明遮罩，样式与 [FullScreenLoadingOverlay] 一致。 */
+@Composable
+private fun IncrementalSyncOverlay(
+    received: Int,
+    syncedTurns: Int,
+    totalTurns: Int,
+    modifier: Modifier = Modifier,
+) = LoadingOverlay(received, syncedTurns, totalTurns, "正在同步会话", modifier)
+
 @Composable
 internal fun NewChatScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val state by actions.ui.collectAsState()
@@ -779,8 +796,12 @@ internal fun NewChatScreen(actions: AppViewModel, modifier: Modifier = Modifier)
     Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                ListHeader { Text(s.newChat) }
-                Text(s.startChat, style = MaterialTheme.typography.bodySmall)
+                val projectName = state.pendingProjectName
+                ListHeader { Text(if (projectName.isNullOrBlank()) s.newChat else projectName) }
+                Text(
+                    if (projectName.isNullOrBlank()) s.startChat else s.projectSendHint,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
         InputBar(

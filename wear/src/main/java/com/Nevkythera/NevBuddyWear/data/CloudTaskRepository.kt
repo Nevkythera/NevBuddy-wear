@@ -48,6 +48,9 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
     /** 回放达到用户设置轮数的提前发布回调（携带部分快照），供 VM 提前显示并熄灭动画。 */
     var onEarlyPublish: ((String, List<ChatMessage>) -> Unit)? = null
 
+    /** 回放完成 / 云端连接就绪回调（闸门首次关闭），供 VM 与「轮数达标」做与门后熄灭遮罩。 */
+    var onReplayComplete: ((String) -> Unit)? = null
+
     private val foregroundFlow = MutableStateFlow(true)
 
     private val sessions = ConcurrentHashMap<String, WorkBuddyCloudClient.Session>()
@@ -78,6 +81,7 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
 
     init {
         client.onReplayProgress = { id, count, turns -> onHistoryProgress?.invoke(id, count, turns) }
+        client.onReplayComplete = { id -> onReplayComplete?.invoke(id) }
         client.onEarlyPublish = { id, snap ->
             // 提前发布的快照只是回放中的部分态，只用于通知 VM 提前显示并熄灭动画，
             // 不写回真相源——否则这 2 轮的部分态会被 handleTasks 推到界面、覆盖更丰富的本地缓存。
@@ -119,10 +123,14 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
         scope.launch { healthLoop() }
     }
 
-    override suspend fun dispatch(prompt: String, env: ExecEnv, attachments: List<Artifact>): String =
-        withContext(Dispatchers.IO) {
+    override suspend fun dispatch(
+        prompt: String,
+        env: ExecEnv,
+        attachments: List<Artifact>,
+        projectId: String?
+    ): String = withContext(Dispatchers.IO) {
             val model = currentModel()
-            val conversation = client.createConversation(prompt, model)
+            val conversation = client.createConversation(prompt, model, projectId)
             val session = conversation.session ?: client.fetchSession(conversation.id)
             sessions[conversation.id] = session
             val task = Task(
@@ -479,7 +487,7 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
         true
     }
 
-    suspend fun renameSession(id: String, title: String) = withContext(Dispatchers.IO) {
+    override suspend fun renameSession(id: String, title: String) = withContext(Dispatchers.IO) {
         client.renameConversation(id, title)
         updateTask(id) { it.copy(title = title) }
     }
@@ -573,6 +581,49 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
             refreshing.set(false)
         }
     }
+
+    // ---------- 云端项目（BETA） ----------
+
+    override suspend fun listProjects(): List<Project> = withContext(Dispatchers.IO) {
+        runCatching { client.listProjects() }.getOrDefault(emptyList())
+    }
+
+    override suspend fun createProject(name: String, instruction: String): Project =
+        withContext(Dispatchers.IO) { client.createProject(name, instruction) }
+
+    override suspend fun deleteProject(id: String) = withContext(Dispatchers.IO) {
+        client.deleteProject(id)
+    }
+
+    override suspend fun renameProject(id: String, name: String) = withContext(Dispatchers.IO) {
+        client.renameProject(id, name)
+    }
+
+    override suspend fun listProjectActivities(projectId: String): List<ProjectActivity> =
+        withContext(Dispatchers.IO) { runCatching { client.listProjectActivities(projectId) }.getOrDefault(emptyList()) }
+
+    override suspend fun listProjectTasks(projectId: String): List<ProjectTask> =
+        withContext(Dispatchers.IO) { runCatching { client.listProjectTasks(projectId) }.getOrDefault(emptyList()) }
+
+    override suspend fun listProjectAutomations(projectId: String): List<ProjectAutomation> =
+        withContext(Dispatchers.IO) { runCatching { client.listProjectAutomations(projectId) }.getOrDefault(emptyList()) }
+
+    override suspend fun projectDriveConnected(projectId: String): Boolean =
+        withContext(Dispatchers.IO) { runCatching { client.projectDriveConnected(projectId) }.getOrDefault(false) }
+
+    override suspend fun projectDriveToken(projectId: String): DriveToken =
+        withContext(Dispatchers.IO) { runCatching { client.projectDriveToken(projectId) }.getOrDefault(DriveToken()) }
+
+    override suspend fun listDriveDir(
+        token: DriveToken, parentId: String, cursor: String
+    ): WorkBuddyCloudClient.DriveDirResult =
+        withContext(Dispatchers.IO) {
+            runCatching { client.listDriveDir(token, parentId, cursor) }
+                .getOrDefault(WorkBuddyCloudClient.DriveDirResult(emptyList()))
+        }
+
+    override suspend fun listProjectTodos(projectId: String): List<ProjectTodo> =
+        withContext(Dispatchers.IO) { runCatching { client.listProjectTodos(projectId) }.getOrDefault(emptyList()) }
 
     // ---------- 内部 ----------
 

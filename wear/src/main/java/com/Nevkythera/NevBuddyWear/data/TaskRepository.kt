@@ -26,7 +26,12 @@ interface TaskRepository {
 
     fun clearModelError() {}
 
-    suspend fun dispatch(prompt: String, env: ExecEnv, attachments: List<Artifact> = emptyList()): String
+    suspend fun dispatch(
+        prompt: String,
+        env: ExecEnv,
+        attachments: List<Artifact> = emptyList(),
+        projectId: String? = null
+    ): String
 
     suspend fun reply(id: String, prompt: String, attachments: List<Artifact> = emptyList())
 
@@ -107,6 +112,44 @@ interface TaskRepository {
     /** 重新拉取云端会话列表，用于回前台或打开会话相关页面时同步外部新建的任务。 */
     suspend fun refreshSessions() {}
 
+    /** 云端项目（BETA）：拉取项目列表。未登录返回空。 */
+    suspend fun listProjects(): List<Project> = emptyList()
+
+    /** 云端项目：创建项目（名称 + 项目指令）。 */
+    suspend fun createProject(name: String, instruction: String = ""): Project =
+        throw IllegalStateException("请先登录")
+
+    /** 云端项目：删除项目。 */
+    suspend fun deleteProject(id: String) {}
+
+    /** 会话重命名：改云端标题并更新本地任务标题。 */
+    suspend fun renameSession(id: String, title: String) {}
+
+    /** 云端项目：重命名项目。 */
+    suspend fun renameProject(id: String, name: String) {}
+
+    /** 云端项目：项目动态（活动流）。 */
+    suspend fun listProjectActivities(projectId: String): List<ProjectActivity> = emptyList()
+
+    /** 云端项目：项目下的任务列表。 */
+    suspend fun listProjectTasks(projectId: String): List<ProjectTask> = emptyList()
+
+    /** 云端项目：项目下的自动化任务。 */
+    suspend fun listProjectAutomations(projectId: String): List<ProjectAutomation> = emptyList()
+
+    /** 云端项目：项目计划（待办）。 */
+    suspend fun listProjectTodos(projectId: String): List<ProjectTodo> = emptyList()
+
+    /** 云端项目：网盘是否已连接（空壳页展示用）。 */
+    suspend fun projectDriveConnected(projectId: String): Boolean = false
+
+    /** 云端项目：取网盘访问令牌（含根目录 fileID）。 */
+    suspend fun projectDriveToken(projectId: String): DriveToken = DriveToken()
+
+    /** 云端项目：列网盘目录。 */
+    suspend fun listDriveDir(token: DriveToken, parentId: String, cursor: String = ""): WorkBuddyCloudClient.DriveDirResult =
+        WorkBuddyCloudClient.DriveDirResult(emptyList())
+
     fun applyModelNow(id: String) {}
 
     fun markDownloaded(taskId: String, uri: String, localPath: String)
@@ -131,7 +174,8 @@ class OfflineTaskRepository : TaskRepository {
     override suspend fun dispatch(
         prompt: String,
         env: ExecEnv,
-        attachments: List<Artifact>
+        attachments: List<Artifact>,
+        projectId: String?
     ): String = throw IllegalStateException("请先在设置页登录 WorkBuddy")
 
     override suspend fun reply(id: String, prompt: String, attachments: List<Artifact>) =

@@ -131,10 +131,311 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         }
     }
 
+    // ---------- 项目（BETA） ----------
+
+    /**
+     * 拉取云端项目列表。端点与字段取自 web 控制台前端 bundle（`/console/as/projects`）。
+     * 统一信封 data 可能是数组，也可能是 `{items:[...]}` / `{projects:[...]}`，统一兼容。
+     */
+    fun listProjects(): List<Project> {
+        val data = callEnvelope("GET", "/console/as/projects", null) ?: return emptyList()
+        val arr = when {
+            data is JSONArray -> data
+            data.optJSONArray("items") != null -> data.optJSONArray("items")
+            data.optJSONArray("projects") != null -> data.optJSONArray("projects")
+            data.optJSONArray("list") != null -> data.optJSONArray("list")
+            else -> null
+        } ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .map { Project.fromJson(it) }
+            .filter { it.id.isNotBlank() }
+    }
+
+    /** 创建云端项目：名称必填，instruction 为项目指令（可空）。 */
+    fun createProject(name: String, instruction: String = ""): Project {
+        val body = JSONObject()
+            .put("name", name.trim())
+            .put("instruction", instruction.trim())
+            .put("enableFullyMigrated", true)
+        val data = callEnvelope("POST", "/console/as/projects", body)
+            ?: throw IllegalStateException("创建项目失败：响应缺少 data")
+        return Project.fromJson(data)
+    }
+
+    /** 删除云端项目（前端：DELETE /console/as/projects/{id}）。 */
+    fun deleteProject(id: String) {
+        callEnvelope("DELETE", "/console/as/projects/${enc(id)}", null)
+    }
+
+    /**
+     * 重命名云端项目。端点取自 web bundle：`PATCH /console/as/projects/{id}` body `{name}`。
+     * 服务端成功会回显更新后的项目对象；失败时 callEnvelope 内部已按错误信封抛出。
+     */
+    fun renameProject(id: String, name: String) {
+        val body = JSONObject().put("name", name.trim())
+        FlowLogger.i("project", "renameProject id=$id name=${name.trim()}")
+        val data = callEnvelope("PATCH", "/console/as/projects/${enc(id)}", body)
+        FlowLogger.i("project", "renameProject result id=$id echoed=${data?.optString("name") ?: "none"}")
+    }
+
+    /**
+     * 项目动态（活动流）。端点取自 web bundle：`GET /console/as/projects/{id}/activities`
+     * 参数：hide_upgrade_notice=true、cursor、limit、category、actor_ids、automation_ids。
+     */
+    fun listProjectActivities(projectId: String, limit: Int = 30): List<ProjectActivity> {
+        val path = "/console/as/projects/${enc(projectId)}/activities?hide_upgrade_notice=true&limit=$limit"
+        val data = callEnvelope("GET", path, null) ?: return emptyList()
+        FlowLogger.i("project", "activities raw: ${data.toString().take(3000)}")
+        val arr = asArray(data)
+        if (arr == null) {
+            FlowLogger.w("project", "activities: asArray failed, topKeys=${data.keys().asSequence().joinToString(",")}")
+            return emptyList()
+        }
+        FlowLogger.i("project", "activities: arr.length=${arr.length()}")
+        // 打印每条活动项的字段结构，便于真机校准真实 schema（活动描述常是 i18n/嵌套结构）。
+        for (i in 0 until minOf(arr.length(), 5)) {
+            val o = arr.optJSONObject(i) ?: continue
+            val schema = o.keys().asSequence().joinToString(",") { k ->
+                val v = o.opt(k)
+                val sample = when (v) {
+                    is org.json.JSONObject -> "{${v.keys().asSequence().take(8).joinToString(",")}}"
+                    is org.json.JSONArray -> "[${v.length()} items]"
+                    is String -> v.take(24)
+                    else -> v?.toString().orEmpty().take(24)
+                }
+                "$k=$sample"
+            }
+            FlowLogger.i("project", "activity[$i] schema: ${schema.take(800)}")
+        }
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .map { ProjectActivity.fromJson(it) }
+            .filter { it.id.isNotBlank() || it.summary.isNotBlank() || it.actorName.isNotBlank() }
+    }
+
+    /**
+     * 项目下的任务列表。
+     *
+     * 权威接口取自 web bundle：`GET /console/as/projects/{projectId}/conversations`
+     * （前端 `HWc`/`list tasks`）。之前复用全局 [listConversations] 再按 projectId 本地过滤——
+     * 但全局接口带 `conversationOrigin` 白名单（agents/workbuddy-app/...），项目任务会话的
+     * origin（如 genie/teams）不在其中，第一步就被排除，导致真机上任务恒为空。
+     *
+     * 策略：先走项目专属接口；为空时再退回全局列表本地过滤作为兜底。同时记录原始字段
+     * schema 到 FlowLogger，便于真机校准（Beta 接口字段可能调整）。
+     */
+    fun listProjectTasks(projectId: String): List<ProjectTask> {
+        if (projectId.isBlank()) return emptyList()
+
+        // 主路径：项目专属会话列表接口。
+        val fromProject = runCatching {
+            val data = callEnvelope("GET", "/console/as/projects/${enc(projectId)}/conversations", null)
+                ?: return@runCatching emptyList()
+            val arr = data.optJSONArray("conversations")
+                ?: data.optJSONArray("items")
+                ?: data.optJSONArray("tasks")
+                ?: asArray(data)
+            if (arr == null) {
+                FlowLogger.w("project", "tasks: project endpoint no array, keys=${data.keys().asSequence().toList()}")
+                return@runCatching emptyList()
+            }
+            FlowLogger.i("project", "tasks: project endpoint total=${arr.length()}")
+            // 记录前 3 条的字段 schema，供真机校准标题/状态字段。
+            for (i in 0 until minOf(3, arr.length())) {
+                val o = arr.optJSONObject(i) ?: continue
+                FlowLogger.i("project", "tasks item[$i] schema: ${o.keys().asSequence().map { k -> "$k=${o.opt(k)}" }.joinToString(" ")}")
+            }
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                .map { ProjectTask.fromJson(it) }
+                .filter { it.id.isNotBlank() }
+        }.getOrElse { e ->
+            FlowLogger.w("project", "tasks: project endpoint failed: ${e.message}")
+            emptyList()
+        }
+        FlowLogger.i("project", "tasks: fromProject=${fromProject.size}")
+        if (fromProject.isNotEmpty()) return fromProject
+
+        // 兜底：全局会话列表 + 本地按 projectId 过滤（旧逻辑，兼容部分账号）。
+        val all = listConversations(size = 200)
+        val matched = all.filter { it.projectId == projectId }
+        FlowLogger.i("project", "tasks: fallback conversations total=${all.size} matched=${matched.size} ids=${matched.map { it.id }}")
+        return matched.map { conv ->
+            ProjectTask(
+                id = conv.id,
+                title = conv.title.orEmpty(),
+                status = conv.status,
+                model = conv.model.orEmpty(),
+                createdAt = "",
+            )
+        }
+    }
+
+    /**
+     * 项目下的自动化任务。端点取自 web bundle：`GET /v2/as/scheduler/tasks`
+     * 该接口是全局列表，项目维度需客户端按 projectId 过滤；过滤字段以真机日志校准。
+     */
+    fun listProjectAutomations(projectId: String): List<ProjectAutomation> {
+        val data = callEnvelope("GET", "/v2/as/scheduler/tasks", null) ?: return emptyList()
+        FlowLogger.i("project", "automations raw: ${data.toString().take(600)}")
+        val arr = asArray(data) ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .filter { o -> belongsToProject(o, projectId) }
+            .map { ProjectAutomation.fromJson(it) }
+            .filter { it.id.isNotBlank() }
+    }
+
+    /**
+     * 项目计划（待办）。端点取自 web bundle：`POST /console/as/projects/{id}/plan/todos/graphql`
+     * query ProjectTodos，filter.projectIds=[projectId]，取 data.todos.nodes。
+     */
+    fun listProjectTodos(projectId: String): List<ProjectTodo> {
+        val query = "query ProjectTodos(\$filter: TodoFilter!, \$first: Int) {" +
+            "todos(filter: \$filter, first: \$first) {" +
+            "nodes { id title description summary priority dueDate createdAt " +
+            "status { id name type } assignees { id name } } " +
+            "totalCount pageInfo { hasNextPage endCursor } } }"
+        val variables = JSONObject()
+            .put("filter", JSONObject().put("projectIds", org.json.JSONArray().put(projectId)))
+            .put("first", 50)
+        val body = JSONObject().put("query", query).put("variables", variables)
+        val data = callEnvelope("POST", "/console/as/projects/${enc(projectId)}/plan/todos/graphql", body)
+            ?: return emptyList()
+        FlowLogger.i("project", "todos raw: ${data.toString().take(600)}")
+        val todos = data.optJSONObject("todos") ?: return emptyList()
+        val arr = todos.optJSONArray("nodes") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .map { ProjectTodo.fromJson(it) }
+            .filter { it.id.isNotBlank() }
+    }
+
+    /**
+     * 取项目网盘访问令牌。端点取自 web bundle：
+     * `POST /console/as/netdrive/projects/{id}/access-token`。
+     * 返回 [DriveToken]（含 accessToken/clientId/baseUrl/根目录 resources[0]）。
+     */
+    fun projectDriveToken(projectId: String): DriveToken {
+        val data = callEnvelope("POST", "/console/as/netdrive/projects/${enc(projectId)}/access-token", JSONObject())
+            ?: return DriveToken()
+        val token = DriveToken.fromJson(data)
+        FlowLogger.i("project",
+            "drive token ok=${token.ok} root=${token.rootFolderId} base=${token.baseUrl} dirName=${token.dirName}")
+        return token
+    }
+
+    /**
+     * 兼容旧调用：仅判断网盘是否可用。
+     */
+    fun projectDriveConnected(projectId: String): Boolean = projectDriveToken(projectId).ok
+
+    data class DriveDirResult(val entries: List<DriveEntry>, val nextCursor: String = "")
+
+    /**
+     * 列项目网盘目录：`POST {baseUrl}/api/v6/open/tdrive/dir/list`。
+     * 走独立连接（外部域 drive.tencent.com），带 Access-Token / Client-Id 头，
+     * 不经过 workbuddy cookie 信封。端点与字段取自 web bundle（腾讯微盘开放 API）。
+     */
+    fun listDriveDir(token: DriveToken, parentId: String, cursor: String = ""): DriveDirResult {
+        if (!token.ok || parentId.isBlank()) return DriveDirResult(emptyList())
+        val host = token.baseUrl.ifBlank { "https://drive.tencent.com" }.trimEnd('/')
+        val body = JSONObject()
+            .put("parent_id", parentId)
+            .put("cursor", cursor)
+            .put("limit", 50)
+        val headers = mapOf(
+            "Access-Token" to token.accessToken,
+            "Client-Id" to token.clientId,
+            "Accept" to "application/json",
+        )
+        val raw = postExternal(host + "/api/v6/open/tdrive/dir/list", body.toString(), headers)
+        val data = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (data == null) {
+            FlowLogger.w("project", "drive dir/list: empty/invalid response parent=$parentId")
+            return DriveDirResult(emptyList())
+        }
+        // 解包可能的 {code,message,data:{...}} 信封。
+        val payload = data.optJSONObject("data") ?: data
+        val arr = payload.optJSONArray("entries") ?: payload.optJSONArray("items") ?: org.json.JSONArray()
+        val entries = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .map { DriveEntry.fromJson(it) }
+            .filter { it.id.isNotBlank() }
+        val next = payload.optString("next_cursor").ifBlank { payload.optString("nextCursor") }
+        FlowLogger.i("project", "drive dir/list parent=$parentId entries=${entries.size} next=${next.take(12)}")
+        // 打印首条 schema 便于真机校准。
+        arr.optJSONObject(0)?.let { o ->
+            FlowLogger.i("project", "drive entry schema: " +
+                o.keys().asSequence().joinToString(",") { k -> "$k=${o.opt(k)?.toString()?.take(20)}" }.take(500))
+        }
+        return DriveDirResult(entries, next)
+    }
+
+
+    /** 带自定义 header 打外部 HTTP API（网盘 dir/list 用）。 */
+    private fun postExternal(url: String, body: String, headers: Map<String, String>): String? {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            instanceFollowRedirects = true
+            connectTimeout = CONNECT_TIMEOUT
+            readTimeout = READ_TIMEOUT
+            setRequestProperty("User-Agent", settings.userAgent)
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            doOutput = true
+        }
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            if (code !in 200..299) {
+                FlowLogger.w("project", "drive api HTTP $code: ${text?.take(300)}")
+                return null
+            }
+            return text
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** 统一信封 data 可能是数组本身，也可能是 {items/projects/list/data} 包装。 */
+    private fun asArray(data: JSONObject): org.json.JSONArray? {
+        data.optJSONArray("items")?.let { return it }
+        data.optJSONArray("projects")?.let { return it }
+        data.optJSONArray("list")?.let { return it }
+        data.optJSONArray("data")?.let { return it }
+        data.optJSONArray("tasks")?.let { return it }
+        data.optJSONArray("records")?.let { return it }
+        // 活动流/项目任务等接口用 activities / nodes 作数组键。
+        data.optJSONArray("activities")?.let { return it }
+        data.optJSONArray("nodes")?.let { return it }
+        data.optJSONArray("activityList")?.let { return it }
+        return null
+    }
+
+    /** 判断一条自动化是否属于给定项目（字段名以真机日志校准，先宽泛匹配）。 */
+    private fun belongsToProject(o: JSONObject, projectId: String): Boolean {
+        if (projectId.isBlank()) return false
+        val raw = firstStringField(o, "projectId", "project_id") ?: return false
+        if (raw == projectId) return true
+        // 有些记录把 projectId 嵌在 _meta / metadata 里。
+        val meta = o.optJSONObject("_meta") ?: o.optJSONObject("metadata") ?: return false
+        return firstStringField(meta, "projectId", "project_id") == projectId
+    }
+
+    private fun firstStringField(o: JSONObject, vararg keys: String): String? {
+        for (k in keys) {
+            val v = o.opt(k)
+            if (v is String && v.isNotBlank()) return v
+        }
+        return null
+    }
+
     // ---------- 会话 ----------
 
     /** 下达任务：创建会话并可直接下发首轮 prompt。 */
-    fun createConversation(prompt: String, model: String = DEFAULT_MODEL): RemoteConversation {
+    fun createConversation(
+        prompt: String,
+        model: String = DEFAULT_MODEL,
+        projectId: String? = null
+    ): RemoteConversation {
         val plugins = JSONArray().put(
             JSONObject().put("name", "weixinpay").put("marketplace", "codebuddy-builtin")
         )
@@ -142,8 +443,17 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             .put("prompt", prompt.take(TITLE_LIMIT))
             .put("model", model)
             .put("plugins", plugins)
+        // 项目内发起任务：服务端以 project_id 关联会话到项目（前端归一化两种拼写都认）。
+        if (!projectId.isNullOrBlank()) {
+            body.put("project_id", projectId)
+            FlowLogger.i("project", "createConversation 指定 project_id=$projectId")
+        }
         val data = callEnvelope("POST", "/console/as/conversations/", body)
             ?: throw IllegalStateException("下达任务失败：响应缺少 data")
+        if (!projectId.isNullOrBlank()) {
+            FlowLogger.i("project", "createConversation 回包 conv=${data.optString("id")} " +
+                "project_id=${data.optString("project_id").ifBlank { data.optString("projectId") }}")
+        }
         val id = data.optString("id").ifBlank { data.optString("conversationId") }
         if (id.isBlank()) throw IllegalStateException("下达任务失败：响应缺少会话 ID")
         return RemoteConversation(
@@ -456,6 +766,13 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
      * 与 [onStreamChanged] 分开，避免 repo 的「整份替换 task.messages」在回放未完成时被误触发。
      */
     internal var onEarlyPublish: ((String, AcpSnapshot) -> Unit)? = null
+
+    /**
+     * 回放完成 / 云端连接就绪回调：replaying 闸门首次关闭时触发一次。
+     * 与 [onEarlyPublish]（仅达轮数的部分态）区分——这是「云端已加载完历史、可接收用户消息」
+     * 的权威信号，供 UI 与「轮数达标」做与门后再熄灭加载遮罩。
+     */
+    internal var onReplayComplete: ((String) -> Unit)? = null
 
     /**
      * 历史回放进度回调（对齐 CloudBuddy AcpConnection.onReplayProgress）。
@@ -1114,8 +1431,23 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         @Volatile private var lastReplayProgressAt = 0L
         /** 提前发布阈值已达标标志（每位会话连接只提前发布一次）。 */
         @Volatile private var earlyPublished = false
+        /** 回放完成信号只发一次（replaying 可能在响应/超时多处重复关闭）。 */
+        @Volatile private var replayCompleteEmitted = false
 
         internal fun snapshot(): AcpSnapshot = events.snapshot()
+
+        /**
+         * 关闭回放闸门并广播一次「云端就绪」：三处 replaying=false 统一走这里，
+         * 保证与门所需的就绪信号只发一次、且一定在 publish 之前。
+         */
+        private fun closeReplayGate(tag: String) {
+            replaying = false
+            if (!replayCompleteEmitted) {
+                replayCompleteEmitted = true
+                SyncDiagnostics.log("acp", "回放就绪 conv=${session.conversationId} $tag → onReplayComplete")
+                onReplayComplete?.invoke(session.conversationId)
+            }
+        }
 
         /** steer 成功后本地落一条用户消息，并抑制服务端随后的 user_message_chunk 回放（不开新轮）。 */
         internal fun noteSteeredUserMessage(text: String) {
@@ -1242,7 +1574,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
                     // 回放闸门必须关闭，否则 publish 的 !replaying 判定会让后续 SSE 推来的
                     // 最新一轮永远上不了屏（「能拉到旧轮、缺最新轮」的根因）。
                     // 带 error 也要关——错误由 rpc 的 response 检查负责抛出，这里只管闸门。
-                    replaying = false
+                    closeReplayGate("session/load 响应")
                     SyncDiagnostics.log("acp", "回放闸门关闭 conv=${session.conversationId} → publish 最新快照")
                 }
                 publish()
@@ -1381,7 +1713,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             if (tryResume(session)) {
                 // resume 成功：打开推送闸门。服务端随后推的 isSnapshot 最新态会被 reducer 收下，
                 // 经 onStreamChanged 合并到本地缓存之上——最新轮次第一时间到达。
-                replaying = false
+                closeReplayGate("session/resume 成功")
                 publish()
                 SyncDiagnostics.log("resume", "resume 成功 conv=${session.conversationId} → 免全量回放，等最新快照")
                 return true
@@ -1468,7 +1800,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
                         // 超时但连接仍可用：不 close、不重试，已回放的部分快照作为结果。
                         // 关闭回放闸门让 publish 能推送，否则界面永久停在回放态。
                         if (method == ACP_LOAD) {
-                            replaying = false
+                            closeReplayGate("session/load 超时收尾")
                             SyncDiagnostics.log("acp", "session/load 超时收尾 conv=${session.conversationId} 已收 msgs=${events.messageCount()} → publish")
                             publish()
                         }
@@ -1488,7 +1820,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
                 // 全超时 → 同步失败。只关闭回放闸门让已收到的快照能上屏。
                 if (!timeoutIsFailure) {
                     if (method == ACP_LOAD) {
-                        replaying = false
+                        closeReplayGate("session/load 读流超时收尾")
                         SyncDiagnostics.log("acp", "session/load 读流超时收尾 conv=${session.conversationId} 已收 msgs=${events.messageCount()} → publish")
                         publish()
                     }

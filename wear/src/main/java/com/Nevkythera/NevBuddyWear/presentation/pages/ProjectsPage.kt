@@ -1,16 +1,14 @@
 package com.Nevkythera.NevBuddyWear.presentation.pages
 
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,7 +23,6 @@ import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AlertDialog
-import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
@@ -45,8 +42,8 @@ import com.Nevkythera.NevBuddyWear.vm.AppViewModel
 import androidx.compose.runtime.collectAsState
 
 /**
- * 第 2 页：项目。顶部「添加项目」按钮，点开新建页（名称 + 命令）；
- * 项目卡片点按即把命令作为任务下发，长按删除。
+ * 第 2 页：云端项目（BETA）。进入即拉取项目列表；点卡片打开输入框，在此项目下发起任务；
+ * 长按删除项目。顶部「添加」新建云端项目，「刷新」重新拉取。
  */
 @Composable
 fun ProjectsPage(
@@ -58,6 +55,9 @@ fun ProjectsPage(
     val listState = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
     var deleting by remember { mutableStateOf<Project?>(null) }
+
+    // 首次进入该页时拉取云端项目。
+    LaunchedEffect(Unit) { actions.loadProjects() }
 
     ScreenScaffold(
         scrollState = listState,
@@ -72,56 +72,67 @@ fun ProjectsPage(
         contentPadding = padding + PaddingValues(horizontal = 12.dp)
     ) {
         item {
-            ListHeader(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    ,
-            ) {
+            ListHeader(modifier = Modifier.fillMaxWidth()) {
                 Text(s.tabProjects)
             }
         }
         item {
-            // 最顶部的「添加」按钮（M3e 药丸按钮）
             Button(
-                onClick = {
-                    haptic()
-                    actions.openAddProject()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    ,
+                onClick = { haptic(); actions.openAddProject() },
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(
                     Icons.Rounded.Add,
                     contentDescription = null,
                     modifier = Modifier.size(ButtonDefaults.IconSize)
                 )
-                Spacer(Modifier.width(6.dp))
-                Text(s.addProjectButton, maxLines = 1)
+                Text(s.addProjectButton, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
             }
         }
-        if (state.projects.isEmpty()) {
-            item {
-                EmptyHint(
-                    text = s.emptyProjects,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        
-                )
+        when {
+            state.projectsLoading && state.projects.isEmpty() -> {
+                item {
+                    Card(
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        ),
+                        content = { Text(s.projectsLoadingHint, style = MaterialTheme.typography.labelMedium) }
+                    )
+                }
             }
-        } else {
-            items(state.projects, key = { it.id }) { project ->
-                ProjectCard(
-                    project = project,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        ,
-                    onRun = {
-                        haptic()
-                        actions.runProject(project.id)
-                    },
-                    onDelete = { deleting = project }
-                )
+            state.projects.isEmpty() -> {
+                item {
+                    EmptyHint(
+                        text = if (state.loggedIn) s.emptyProjectsCloud else s.projectsLoginHint,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item {
+                    Button(
+                        onClick = { haptic(); actions.loadProjects() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(ButtonDefaults.IconSize)
+                        )
+                        Text(s.refreshProjects, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
+            else -> {
+                items(state.projects, key = { it.id }) { project ->
+                    ProjectCard(
+                        project = project,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { haptic(); actions.openProject(project.id) },
+                        onDelete = { deleting = project }
+                    )
+                }
             }
         }
     }
@@ -132,12 +143,10 @@ fun ProjectsPage(
             visible = true,
             onDismissRequest = { deleting = null },
             confirmButton = {
-                AlertDialogDefaults.ConfirmButton(
-                    onClick = {
-                        actions.deleteProject(project.id)
-                        deleting = null
-                    }
-                )
+                AlertDialogDefaultsConfirmButton(onClick = {
+                    actions.deleteProject(project.id)
+                    deleting = null
+                })
             },
             title = { Text(s.confirmDeleteProject) },
             text = { Text(project.name) }
@@ -145,46 +154,43 @@ fun ProjectsPage(
     }
 }
 
-/** 项目卡片：名称 + 命令预览；点按运行，长按删除。 */
+/** 复用统一的确认按钮样式，避免依赖 AlertDialogDefaults 的可见性差异。 */
+@Composable
+private fun AlertDialogDefaultsConfirmButton(onClick: () -> Unit) {
+    androidx.wear.compose.material3.AlertDialogDefaults.ConfirmButton(onClick = onClick)
+}
+
+/** 云端项目卡片：名称 + 指令/成员数；点按在此项目下发任务，长按删除。 */
 @Composable
 private fun ProjectCard(
     project: Project,
     modifier: Modifier = Modifier,
-    onRun: () -> Unit,
+    onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
     val s = LocalStrings.current
     TitleCard(
-        onClick = onRun,
+        onClick = onClick,
         onLongClick = onDelete,
         onLongClickLabel = s.deleteProject,
         title = {
-            Text(
-                project.name,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(project.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         modifier = modifier,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
         content = {
+            val subtitle = project.instruction.ifBlank {
+                if (project.memberCount > 0) "${s.projectMembersLabel}${project.memberCount}" else s.projectCloudTag
+            }
             Text(
-                project.command,
+                subtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    s.runProject,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
         }
     )
 }

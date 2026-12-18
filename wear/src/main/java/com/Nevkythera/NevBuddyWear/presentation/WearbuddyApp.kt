@@ -69,8 +69,17 @@ import com.Nevkythera.NevBuddyWear.presentation.screens.NewChatScreen
 import com.Nevkythera.NevBuddyWear.presentation.screens.SessionsScreen
 import com.Nevkythera.NevBuddyWear.presentation.screens.StorageScreen
 import com.Nevkythera.NevBuddyWear.presentation.screens.TaskDetailScreen
+import com.Nevkythera.NevBuddyWear.presentation.screens.ThoughtDetailScreen
+import com.Nevkythera.NevBuddyWear.presentation.screens.StepsDetailScreen
 import com.Nevkythera.NevBuddyWear.presentation.screens.WorkspaceScreen
 import com.Nevkythera.NevBuddyWear.presentation.screens.AccountsScreen
+import com.Nevkythera.NevBuddyWear.presentation.screens.ProjectDetailScreen
+import com.Nevkythera.NevBuddyWear.presentation.screens.ProjectActivityScreen
+import com.Nevkythera.NevBuddyWear.presentation.screens.ProjectTasksScreen
+import com.Nevkythera.NevBuddyWear.presentation.screens.ProjectAutomationsScreen
+import com.Nevkythera.NevBuddyWear.presentation.screens.ProjectPlanScreen
+import com.Nevkythera.NevBuddyWear.presentation.screens.ProjectDriveScreen
+import com.Nevkythera.NevBuddyWear.presentation.screens.RenameScreen
 import com.Nevkythera.NevBuddyWear.presentation.theme.NevBuddyTheme
 import com.Nevkythera.NevBuddyWear.vm.AppViewModel
 import com.Nevkythera.NevBuddyWear.vm.CloudModule
@@ -308,6 +317,86 @@ private fun NevBuddyNav(
             composable(NevBuddyRoutes.GROWTH_PLAN) { renderHost.render(Overlay.GrowthPlan) }
             composable(NevBuddyRoutes.CLOUD_TOOLS) { renderHost.render(Overlay.CloudTools) }
             composable(NevBuddyRoutes.WORKSPACE) { renderHost.render(Overlay.Workspace) }
+            composable(
+                NevBuddyRoutes.PROJECT_DETAIL,
+                arguments = NevBuddyRoutes.projectArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_PROJECT)
+                    ?.let { NevBuddyRoutes.decodeProjectArg(it) }
+                    ?.let { (id, name) -> renderHost.render(Overlay.ProjectDetail(id, name)) }
+            }
+            composable(
+                NevBuddyRoutes.PROJECT_ACTIVITY,
+                arguments = NevBuddyRoutes.projectArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_PROJECT)
+                    ?.let { NevBuddyRoutes.decodeProjectArg(it) }
+                    ?.let { (id, name) -> renderHost.render(Overlay.ProjectActivity(id, name)) }
+            }
+            composable(
+                NevBuddyRoutes.PROJECT_TASKS,
+                arguments = NevBuddyRoutes.projectArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_PROJECT)
+                    ?.let { NevBuddyRoutes.decodeProjectArg(it) }
+                    ?.let { (id, name) -> renderHost.render(Overlay.ProjectTasks(id, name)) }
+            }
+            composable(
+                NevBuddyRoutes.PROJECT_AUTOMATIONS,
+                arguments = NevBuddyRoutes.projectArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_PROJECT)
+                    ?.let { NevBuddyRoutes.decodeProjectArg(it) }
+                    ?.let { (id, name) -> renderHost.render(Overlay.ProjectAutomations(id, name)) }
+            }
+            composable(
+                NevBuddyRoutes.PROJECT_PLAN,
+                arguments = NevBuddyRoutes.projectArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_PROJECT)
+                    ?.let { NevBuddyRoutes.decodeProjectArg(it) }
+                    ?.let { (id, name) -> renderHost.render(Overlay.ProjectPlan(id, name)) }
+            }
+            composable(
+                NevBuddyRoutes.PROJECT_DRIVE,
+                arguments = NevBuddyRoutes.projectArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_PROJECT)
+                    ?.let { NevBuddyRoutes.decodeProjectArg(it) }
+                    ?.let { (id, name) -> renderHost.render(Overlay.ProjectDrive(id, name)) }
+            }
+            composable(
+                NevBuddyRoutes.RENAME_SESSION,
+                arguments = NevBuddyRoutes.projectArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_PROJECT)
+                    ?.let { NevBuddyRoutes.decodeProjectArg(it) }
+                    ?.let { (id, name) -> renderHost.render(Overlay.RenameSession(id, name)) }
+            }
+            composable(
+                NevBuddyRoutes.RENAME_PROJECT,
+                arguments = NevBuddyRoutes.projectArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_PROJECT)
+                    ?.let { NevBuddyRoutes.decodeProjectArg(it) }
+                    ?.let { (id, name) -> renderHost.render(Overlay.RenameProject(id, name)) }
+            }
+            composable(
+                NevBuddyRoutes.THOUGHT_DETAIL,
+                arguments = NevBuddyRoutes.thoughtArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_THOUGHT)
+                    ?.let { NevBuddyRoutes.decodeThoughtArg(it) }
+                    ?.let { (taskId, live, turn) -> renderHost.render(Overlay.ThoughtDetail(taskId, live, turn)) }
+            }
+            composable(
+                NevBuddyRoutes.STEPS_DETAIL,
+                arguments = NevBuddyRoutes.stepsArgs,
+            ) { entry ->
+                entry.arguments?.getString(NevBuddyRoutes.ARG_STEPS)
+                    ?.let { NevBuddyRoutes.decodeStepsArg(it) }
+                    ?.let { (taskId, turn, ordinal) -> renderHost.render(Overlay.StepsDetail(taskId, turn, ordinal)) }
+            }
             composable(NevBuddyRoutes.CLOUD_MODULE) { renderHost.renderCurrentCloudModule() }
         }
     }
@@ -482,6 +571,16 @@ private class NavRenderHost(
                     Overlay.GrowthPlan -> GrowthPlanScreen(viewModel)
                     Overlay.CloudTools -> CloudToolsScreen(viewModel)
                     Overlay.Workspace -> WorkspaceScreen(viewModel)
+                    is Overlay.ProjectDetail -> ProjectDetailScreen(viewModel, overlay.projectId, overlay.projectName)
+                    is Overlay.ProjectActivity -> ProjectActivityScreen(viewModel, overlay.projectId, overlay.projectName)
+                    is Overlay.ProjectTasks -> ProjectTasksScreen(viewModel, overlay.projectId, overlay.projectName)
+                    is Overlay.ProjectAutomations -> ProjectAutomationsScreen(viewModel, overlay.projectId, overlay.projectName)
+                    is Overlay.ProjectPlan -> ProjectPlanScreen(viewModel, overlay.projectId, overlay.projectName)
+                    is Overlay.ProjectDrive -> ProjectDriveScreen(viewModel, overlay.projectId, overlay.projectName)
+                    is Overlay.RenameSession -> RenameScreen(viewModel, isProject = false, id = overlay.id, oldName = overlay.oldTitle)
+                    is Overlay.RenameProject -> RenameScreen(viewModel, isProject = true, id = overlay.projectId, oldName = overlay.oldName)
+                    is Overlay.ThoughtDetail -> ThoughtDetailScreen(viewModel)
+                    is Overlay.StepsDetail -> StepsDetailScreen(viewModel)
                     is CloudModule -> CloudToolScreen(overlay.destination, viewModel, selected = overlay.entry)
                 }
             }

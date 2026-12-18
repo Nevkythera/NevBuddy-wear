@@ -28,6 +28,7 @@ import androidx.wear.compose.material3.Text
 import com.Nevkythera.NevBuddyWear.data.AskOption
 import com.Nevkythera.NevBuddyWear.data.AskPick
 import com.Nevkythera.NevBuddyWear.data.AskQuestion
+import com.Nevkythera.NevBuddyWear.presentation.ChatShapes
 import com.Nevkythera.NevBuddyWear.presentation.LocalStrings
 import com.Nevkythera.NevBuddyWear.presentation.rememberClickHaptic
 
@@ -43,7 +44,7 @@ internal fun AskCard(
     var customFields by remember(ask) { mutableStateOf<Set<String>>(emptySet()) }
     Column(
         modifier = Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(ChatShapes.card)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(horizontal = 10.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)

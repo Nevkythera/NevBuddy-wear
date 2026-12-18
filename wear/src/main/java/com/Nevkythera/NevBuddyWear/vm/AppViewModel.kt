@@ -17,6 +17,8 @@ import com.Nevkythera.NevBuddyWear.data.CloudCommand
 import com.Nevkythera.NevBuddyWear.data.CloudDestination
 import com.Nevkythera.NevBuddyWear.data.CloudEntry
 import com.Nevkythera.NevBuddyWear.data.CloudTool
+import com.Nevkythera.NevBuddyWear.data.DriveEntry
+import com.Nevkythera.NevBuddyWear.data.DriveToken
 import com.Nevkythera.NevBuddyWear.data.GrowthTask
 import com.Nevkythera.NevBuddyWear.data.loadCloudPage
 import com.Nevkythera.NevBuddyWear.data.runCloudCommand
@@ -27,7 +29,10 @@ import com.Nevkythera.NevBuddyWear.data.FlowLogger
 import com.Nevkythera.NevBuddyWear.data.NativeLogin
 import com.Nevkythera.NevBuddyWear.data.OfflineTaskRepository
 import com.Nevkythera.NevBuddyWear.data.Project
-import com.Nevkythera.NevBuddyWear.data.ProjectStore
+import com.Nevkythera.NevBuddyWear.data.ProjectActivity
+import com.Nevkythera.NevBuddyWear.data.ProjectAutomation
+import com.Nevkythera.NevBuddyWear.data.ProjectTask
+import com.Nevkythera.NevBuddyWear.data.ProjectTodo
 import com.Nevkythera.NevBuddyWear.data.RemoteAgent
 import com.Nevkythera.NevBuddyWear.data.RemoteModel
 import com.Nevkythera.NevBuddyWear.data.SandboxEntry
@@ -96,6 +101,25 @@ sealed interface Overlay {
     data object GrowthPlan : Overlay
     data object CloudTools : Overlay
     data object Workspace : Overlay
+    // 云端项目详情（BETA）：中枢页 + 四个独立子页。projectId 用 Base64 编进路由，名称仅作展示。
+    data class ProjectDetail(val projectId: String, val projectName: String = "") : Overlay
+    data class ProjectActivity(val projectId: String, val projectName: String = "") : Overlay
+    data class ProjectTasks(val projectId: String, val projectName: String = "") : Overlay
+    data class ProjectAutomations(val projectId: String, val projectName: String = "") : Overlay
+    data class ProjectPlan(val projectId: String, val projectName: String = "") : Overlay
+    data class ProjectDrive(val projectId: String, val projectName: String = "") : Overlay
+    // 重命名：会话（任务）/项目，共用通用输入页，参数为 (id, 旧名称)。
+    data class RenameSession(val id: String, val oldTitle: String = "") : Overlay
+    data class RenameProject(val projectId: String, val oldName: String = "") : Overlay
+    // 思考过程独立详情页：从会话里的思考卡片点击进入。
+    // live=true 表示「正在思考」——页面跟随 state.history 动态输出并提供回底 FAB；
+    // live=false 表示历史思考分片——显示进入时的文本快照。
+    // taskId 同时被 activeTaskId 识别，保证进入本页后 history watcher 不停、实时思考继续增长。
+    data class ThoughtDetail(val taskId: String, val live: Boolean, val turn: Int = -1) : Overlay
+    // 全过程独立详情页：从会话折叠组的「展开更早的 N 个步骤」点击进入。
+    // 整页展示该轮该折叠组的完整步骤（思考/工具/过程叙述），不受会话显示窗口裁剪。
+    // turn + ordinal 定位到具体折叠组（WHOLE 模式 ordinal 恒 0）；页面用 stepsOfTurn 从 history 投影。
+    data class StepsDetail(val taskId: String, val turn: Int, val ordinal: Int = 0) : Overlay
 }
 
 internal data class CloudModule(
@@ -141,6 +165,8 @@ data class UiState(
     val cloudModel: String? = null,
     /** 模型选择页的来处：任务 ID 表示从任务详情打开，选择后回到详情。 */
     val modelPickerReturnId: String? = null,
+    /** 会话详情的来处：从项目任务列表等二级页进入时记录来源页，返回时回到它而非主页。 */
+    val taskDetailReturn: Overlay? = null,
     // 会话详情
     val history: List<ChatMessage> = emptyList(),
     val historyLoading: Boolean = false,
@@ -160,8 +186,33 @@ data class UiState(
     val artifactPreviews: Map<String, ArtifactPreview> = emptyMap(),
     // 工作区目录浏览
     val workspace: WorkspaceState? = null,
-    // 项目
+    // 云端项目（BETA）
     val projects: List<Project> = emptyList(),
+    val projectsLoading: Boolean = false,
+    /** 当前要下发任务的目标项目：非空时 sendTask 会把任务建到该项目下。 */
+    val pendingProjectId: String? = null,
+    val pendingProjectName: String? = null,
+    // 项目内部内容（BETA）
+    val projectActivities: List<ProjectActivity> = emptyList(),
+    val projectActivitiesLoading: Boolean = false,
+    val projectTasks: List<ProjectTask> = emptyList(),
+    val projectTasksLoading: Boolean = false,
+    val projectAutomations: List<ProjectAutomation> = emptyList(),
+    val projectAutomationsLoading: Boolean = false,
+    val projectTodos: List<ProjectTodo> = emptyList(),
+    val projectTodosLoading: Boolean = false,
+    val projectDriveConnected: Boolean = false,
+    val projectDriveLoading: Boolean = false,
+    /** 网盘访问令牌（进入项目网盘时获取，目录导航复用）。 */
+    val driveToken: DriveToken = DriveToken(),
+    /** 当前网盘目录的条目。 */
+    val driveEntries: List<DriveEntry> = emptyList(),
+    /** 当前所在目录 fileID（空表示根目录）。 */
+    val driveCurrentDir: String = "",
+    /** 当前目录名（用于标题/面包屑）。 */
+    val driveCurrentName: String = "",
+    /** 目录导航栈：进入子目录时把 {id,name} 压栈。 */
+    val driveDirStack: List<Pair<String, String>> = emptyList(),
     // Agent 总览 / 每日签到
     val agents: List<RemoteAgent> = emptyList(),
     val agentsLoading: Boolean = false,
@@ -191,10 +242,22 @@ data class UiState(
     val historyTurns: Int = 10,
     /** 会话级：折叠组逐条展开态（group key → 是否展开）。没记录的跟随 collapseSteps。 */
     val stepsExpanded: Map<String, Boolean> = emptyMap(),
+    // 思考过程详情页：当前要展示的思考文本（从会话卡片点击进入时写入）。
+    // 实时思考的正文随 state.history 动态投影，这里只存进入时的快照与标题标记；
+    // 历史分片则用该快照全文展示。离开详情页时清空。
+    val thoughtDetailText: String = "",
+    val thoughtDetailLive: Boolean = false,
     // 登录表单
     val login: LoginForm = LoginForm()
 ) {
-    val activeTaskId: String? get() = (overlay as? Overlay.TaskDetail)?.id
+    // 思考详情页也归属当前会话：进入后 activeTaskId 仍执行，history watcher 不停，
+    // 实时思考才能继续动态输出（返回时由 closeOverlay 处理回到 TaskDetail）。
+    val activeTaskId: String? get() = when (overlay) {
+        is Overlay.TaskDetail -> (overlay as Overlay.TaskDetail).id
+        is Overlay.ThoughtDetail -> (overlay as Overlay.ThoughtDetail).taskId
+        is Overlay.StepsDetail -> (overlay as Overlay.StepsDetail).taskId
+        else -> null
+    }
     val activeTask: Task? get() = tasks.firstOrNull { it.id == activeTaskId }
     val modelLabel: String
         get() = selectedModel.takeIf { it.isNotBlank() }
@@ -231,14 +294,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var settings = CloudSettings(app)
     private val accountStore = com.Nevkythera.NevBuddyWear.data.AccountStore(app)
     private var loginSettings: CloudSettings? = null
-    private val projectStore = ProjectStore(app)
 
     private val _ui = MutableStateFlow(
         UiState.preferencesFrom(settings).copy(
             loggedIn = settings.isLoggedIn,
             nickname = settings.nickname,
             phone = settings.accountHint,
-            projects = projectStore.load()
         )
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -251,6 +312,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // 回放进度全局累计器：ACP 重试会新建 reducer 让 count 归零，这里按增量累加成单调总数。
     private val replayProgress = com.Nevkythera.NevBuddyWear.data.ReplayProgressAccumulator()
     private var progressTaskId: String? = null
+
+    // ===== 加载遮罩熄灭「与门」=====
+    // 必须「已加载够对话轮数」且「云端连接就绪（回放闸门关闭）」两者同时满足才熄灭遮罩。
+    // 单靠轮数达标就灭会让用户在云端仍回放时发消息、却收不到反馈——这是之前方向错的根因。
+    private var gateTaskId: String? = null
+    private var replayTurnsReached = false   // 条件 A：轮数达标（onEarlyPublish 或回放/快照返回）
+    private var replayLinkReady = false      // 条件 B：云端就绪（onReplayComplete）
+    private var earlyPartialHistory: List<ChatMessage> = emptyList()
+
+    /** 新一轮（换会话 / 重进）：强制复位与门三个标志与进度累计器。 */
+    private fun resetReplayGate(id: String) {
+        gateTaskId = id
+        progressTaskId = id
+        replayProgress.reset()
+        replayTurnsReached = false
+        replayLinkReady = false
+        earlyPartialHistory = emptyList()
+    }
+
+    /** 回调到达时防御性对齐会话（可能早于 onHistoryProgress）。 */
+    private fun ensureGateFor(id: String) {
+        if (gateTaskId != id) resetReplayGate(id)
+    }
+
+    /**
+     * 与门判定：轮数达标 && 云端就绪 才熄灭进入会话的所有加载遮罩。
+     * 空历史时用提前发布的部分快照填充，避免灭了还是空白。
+     */
+    private fun maybeDismissReplayOverlay(id: String) {
+        if (_ui.value.activeTaskId != id) return
+        if (!replayTurnsReached || !replayLinkReady) return
+        _ui.update { state ->
+            state.copy(
+                history = if (state.history.isEmpty()) earlyPartialHistory else state.history,
+                historyLoading = false,
+                incrementalSyncing = false,
+                historyRefreshing = false,
+                historyProgress = 0,
+                historyBusy = keepHistoryBusy(state.historyBusy, state.activeTask),
+            )
+        }
+    }
 
     /** 一轮 = 一条 USER 消息锚点。 */
     private fun countTurns(messages: List<ChatMessage>): Int =
@@ -306,10 +409,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // ACP 重试会新建 reducer 让 count 归零，故按增量累加，绝不直接用 count 覆盖。
         (repo as? CloudTaskRepository)?.onHistoryProgress = { id, count, turns ->
             if (_ui.value.activeTaskId == id) {
-                if (progressTaskId != id) {
-                    progressTaskId = id
-                    replayProgress.reset()
-                }
+                ensureGateFor(id)
                 val received = replayProgress.accept(count)
                 // 分母：全量回放期 API 无总数，用「已收轮数」与本地历史轮数的较大者动态收敛；
                 // 分子就是当前已收轮数。回放完成后由同步回调给出精确总轮数（见 onSync）。
@@ -324,22 +424,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        // 回放达到用户设置轮数的提前发布：立即显示这批消息并熄灭异步动画，
-        // 不再死等 session/load 全量回放完成。后续回放由 onStreamChanged 静默补全。
+        // 回放达到用户设置轮数（条件 A：轮数达标）：只记录并提前填一部分消息，
+        // 不再单独熄灭遮罩——必须与「云端就绪」同时满足（见 maybeDismissReplayOverlay）。
         // 只在本地历史为空（冷启动无缓存）时用这批部分消息填充；已有缓存则保留缓存，
         // 避免 2 轮的部分快照覆盖掉本地已有的更丰富历史（内容倒退）。
         (repo as? CloudTaskRepository)?.onEarlyPublish = { id, partial ->
             if (_ui.value.activeTaskId == id) {
+                ensureGateFor(id)
+                replayTurnsReached = true
                 _ui.update { state ->
-                    state.copy(
-                        history = if (state.history.isEmpty()) partial else state.history,
-                        historyLoading = false,
-                        incrementalSyncing = false,
-                        historyRefreshing = false,
-                        historyProgress = 0,
-                        historyBusy = keepHistoryBusy(state.historyBusy, state.activeTask)
-                    )
+                    if (state.history.isEmpty()) state.copy(history = partial) else state
                 }
+                maybeDismissReplayOverlay(id)
+            }
+        }
+        // 回放完成 / 云端连接就绪（条件 B）：闸门首次关闭时触发。与「轮数达标」做与门后熄灭遮罩。
+        // 注意 short 会话（历史轮数 < 设置阈值）不会有 onEarlyPublish，这里同时把轮数达标置真，
+        // 因为回放完成即代表所有历史已加载完——否则这类会话会永远卡在加载态。
+        (repo as? CloudTaskRepository)?.onReplayComplete = { id ->
+            if (_ui.value.activeTaskId == id) {
+                ensureGateFor(id)
+                replayLinkReady = true
+                replayTurnsReached = true
+                maybeDismissReplayOverlay(id)
             }
         }
         if (settings.isLoggedIn) {
@@ -399,7 +506,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openNewChat() {
         if (!settings.isLoggedIn) { openLogin(); return }
         settings.hasDraftChat = true
-        _ui.update { it.copy(overlay = Overlay.NewChat, hasDraftChat = true) }
+        _ui.update {
+            it.copy(
+                overlay = Overlay.NewChat,
+                hasDraftChat = true,
+                pendingProjectId = null,
+                pendingProjectName = null
+            )
+        }
     }
 
     fun setDraft(text: String) = _ui.update { it.copy(draft = text) }
@@ -412,8 +526,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (prompt.isBlank() || _ui.value.busy) return
         _ui.update { it.copy(busy = true) }
         val fromDraft = _ui.value.overlay == Overlay.NewChat
+        val projectId = _ui.value.pendingProjectId
         viewModelScope.launch {
-            runCatching { repo.dispatch(prompt, ExecEnv.CLOUD) }
+            runCatching { repo.dispatch(prompt, ExecEnv.CLOUD, projectId = projectId) }
                 .onSuccess { id ->
                     if (fromDraft) settings.hasDraftChat = false
                     _ui.update {
@@ -422,10 +537,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             draft = "",
                             hasDraftChat = settings.hasDraftChat,
                             historySyncFailed = false,
-                            history = listOf(ChatMessage(ChatRole.USER, prompt)),
+                            history = listOf(ChatMessage(ChatRole.USER, prompt, pending = true)),
                             historyLoading = false,
                             historyBusy = true,
-                            overlay = Overlay.TaskDetail(id)
+                            overlay = Overlay.TaskDetail(id),
+                            pendingProjectId = null,
+                            pendingProjectName = null
                         )
                     }
                     startHistoryWatcher(id)
@@ -437,7 +554,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openTask(id: String) {
+    /**
+     * @param returnTo 从二级页（如项目任务列表）进入时传入来源页，返回会话详情时回到它；
+     *                 从首页/会话列表进入传 null（默认），返回时回主页。
+     */
+    fun openTask(id: String, returnTo: Overlay? = null) {
         _ui.update { state ->
             // 秒显优先级：内存任务消息 > 本地磁盘缓存 > 空。
             // 从 CloudBuddy 移植的缓存秒显，避免重进会话先空白、云端回放完才刷出来。
@@ -445,6 +566,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val initial = inMemory.ifEmpty { repo.cachedMessages(id) }
             state.copy(
                 overlay = Overlay.TaskDetail(id),
+                taskDetailReturn = returnTo,
                 history = initial,
                 historyLoading = initial.isEmpty(),
                 historyRefreshing = false,
@@ -460,10 +582,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         repo.markRead(id)
-        // 进入会话首轮点亮一次异步动画，快照返回即熄灭（缓存命中走增量遮罩，空历史走全屏遮罩）。
-        // 发消息后重启 watcher 走默认 showOverlay=false，不闪动画——消除「发一轮→整段重拉」的观感。
+        // 进入会话即复位与门：这是一轮全新的加载，不能沿用上次的「轮数达标/云端就绪」标志。
+        resetReplayGate(id)
+        // 进入会话首轮点亮一次异步动画；熄灭由「轮数达标 && 云端就绪」与门控制，
+        // 快照返回路径兜底（复用活连接、没有回放回调时）。发消息后重启 watcher 默认不闪动画。
         startHistoryWatcher(id, showOverlay = true)
         refreshCloudModel(id)
+    }
+
+    /**
+     * 从项目任务列表打开会话。项目会话不在主任务列表里，而详情页依赖 activeTask
+     * （= tasks 中按 id 查找），不补进去会直接空白。故先 ensureConversation 补全到 tasks，
+     * 再走 openTask；补全失败也照常打开（loadHistory 走云端，仍有机会显示历史）。
+     */
+    fun openProjectConversation(id: String, projectId: String, projectName: String) {
+        val returnTo = Overlay.ProjectTasks(projectId, projectName)
+        val source = repo as? CloudTaskRepository
+        if (source == null) {
+            openTask(id, returnTo)
+            return
+        }
+        viewModelScope.launch {
+            runCatching { source.ensureConversation(id) }
+            if (source !== repo) return@launch
+            _ui.update { it.copy(tasks = source.tasks.value) }
+            openTask(id, returnTo)
+        }
     }
 
     internal fun openCompletedTask(profileId: String, taskId: String) {
@@ -494,7 +638,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             it.copy(
                 replyDraft = "",
-                history = it.history + ChatMessage(ChatRole.USER, prompt),
+                history = it.history + ChatMessage(ChatRole.USER, prompt, pending = true),
                 historyBusy = true
             )
         }
@@ -513,6 +657,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 打开「发消息」输入页：taskId=null 表示新建任务，否则是详情页追问。 */
     fun openCompose(taskId: String? = null) {
         _ui.update { it.copy(overlay = Overlay.Compose(taskId)) }
+    }
+
+    /**
+     * 从会话里的思考卡片进入独立详情页。
+     * @param text 进入时的文本快照（历史分片用；实时思考的正文由详情页跟随 history 投影）
+     * @param live 是否「正在思考」——详情页持续跟随最新一轮思考并展示回底 FAB
+     * @param turn 该思考所属轮次（实时思考定位用，-1 表示不指定）
+     */
+    fun openThoughtDetail(taskId: String, text: String, live: Boolean, turn: Int = -1) {
+        _ui.update {
+            it.copy(
+                overlay = Overlay.ThoughtDetail(taskId, live, turn),
+                thoughtDetailText = text,
+                thoughtDetailLive = live,
+            )
+        }
+    }
+
+    /**
+     * 从会话折叠组的「展开更早的 N 个步骤」进入全过程独立页。
+     * @param turn 该折叠组所属轮次；@param ordinal 同轮第几个折叠组（WHOLE 恒 0）。
+     * 页面用 stepsOfTurn 从 history 投影完整步骤，故无额外快照字段。
+     */
+    fun openStepsDetail(taskId: String, turn: Int, ordinal: Int = 0) {
+        _ui.update { it.copy(overlay = Overlay.StepsDetail(taskId, turn, ordinal)) }
     }
 
     /** 输入页发送：先上传附件，再新建 / 追问，文字与附件一并送出。 */
@@ -545,7 +714,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                         draft = "",
                                         hasDraftChat = false,
                                         historySyncFailed = false,
-                                        history = listOf(ChatMessage(ChatRole.USER, userText)),
+                                        history = listOf(ChatMessage(ChatRole.USER, userText, pending = true)),
                                         historyLoading = false,
                                         historyBusy = true,
                                         overlay = Overlay.TaskDetail(id)
@@ -563,7 +732,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 busy = false,
                                 overlay = Overlay.TaskDetail(taskId),
                                 replyDraft = "",
-                                history = it.history + ChatMessage(ChatRole.USER, userText),
+                                history = it.history + ChatMessage(ChatRole.USER, userText, pending = true),
                                 historyBusy = true
                             )
                         }
@@ -765,17 +934,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 手动「同步对话」：回归官方同步逻辑——取一次云端快照并对齐本地。
+     * 手动「同步对话」= 强制重连一遍云端会话：关闭旧的 ACP 连接、重建并完整回放历史，
+     * 再以回放后的权威快照整份替换本地。与 watcher 的 [TaskRepository.loadHistory]（复用活连接）
+     * 不同——用户主动点同步就是要用云端最新态重洗一遍，而不是复用可能僵死的旧 reducer。
      *
-     * 不再重建连接做完整回放（那是「发消息重新拉取 / 动画结束仍在加载」的根源）。
-     * [TaskRepository.loadHistory] 复用存活连接拿 reducer 当前快照；用户主动同步时以云端
-     * 快照为准整份替换（区别于 watcher 的本地优先），期间显示异步动画，快照返回即熄灭。
+     * 重连期间的遮罩生命周期同样受与门约束：重连会触发 onReplayProgress / onEarlyPublish /
+     * onReplayComplete，与门满足即熄灭；finally 仅在失败/异常时兜底落下，避免卡死。
      */
     fun pullRefreshHistory() {
         val id = _ui.value.activeTaskId ?: return
         // 并发闸门：同步期间重复点击直接忽略。
         if (_ui.value.historyRefreshing) return
         val source = repo
+        // 强制重连是一轮全新回放，复位与门标志。
+        resetReplayGate(id)
         viewModelScope.launch {
             _ui.update {
                 if (it.activeTaskId == id) it.copy(
@@ -784,7 +956,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ) else it
             }
             try {
-                val remote = withContext(Dispatchers.IO) { runCatching { source.loadHistory(id) } }
+                // reloadHistory：先关旧连接再 session/load 重建回放，拿到的是云端最新完整快照。
+                val remote = withContext(Dispatchers.IO) { runCatching { source.reloadHistory(id) } }
                 val ok = remote.isSuccess
                 val full = remote.getOrNull().orEmpty()
                 _ui.update { state ->
@@ -882,26 +1055,271 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         showToast("已切换模型")
     }
 
-    // ---------- 项目 ----------
+    // ---------- 云端项目（BETA） ----------
 
     fun openAddProject() = _ui.update { it.copy(overlay = Overlay.AddProject) }
 
-    fun addProject(name: String, command: String) {
-        if (name.isBlank() || command.isBlank()) return
-        val project = projectStore.add(name, command)
-        _ui.update { it.copy(projects = projectStore.load(), overlay = null, toast = "已创建「${project.name}」") }
-        clearToastLater()
+    /** 拉取云端项目列表。进入项目页、登录、切账号后调用。 */
+    fun loadProjects() {
+        if (!settings.isLoggedIn) {
+            _ui.update { it.copy(projects = emptyList(), projectsLoading = false) }
+            return
+        }
+        _ui.update { it.copy(projectsLoading = true) }
+        viewModelScope.launch {
+            val list = runCatching { repo.listProjects() }.getOrDefault(emptyList())
+            _ui.update { it.copy(projects = list, projectsLoading = false) }
+        }
+    }
+
+    /** 云端创建项目：名称 + 项目指令（指令可空）。 */
+    fun addProject(name: String, instruction: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            runCatching { repo.createProject(name, instruction) }
+                .onSuccess { p ->
+                    _ui.update { it.copy(overlay = null, toast = "已创建「${p.name.ifBlank { name.trim() }}」") }
+                    clearToastLater()
+                    loadProjects()
+                }
+                .onFailure { e ->
+                    _ui.update { it.copy(toast = e.message ?: "创建项目失败") }
+                    clearToastLater()
+                }
+        }
     }
 
     fun deleteProject(id: String) {
-        projectStore.remove(id)
-        _ui.update { it.copy(projects = projectStore.load(), toast = "已删除项目") }
-        clearToastLater()
+        viewModelScope.launch {
+            runCatching { repo.deleteProject(id) }
+                .onSuccess {
+                    _ui.update { it.copy(toast = "已删除项目") }
+                    clearToastLater()
+                    loadProjects()
+                }
+                .onFailure { e ->
+                    _ui.update { it.copy(toast = e.message ?: "删除项目失败") }
+                    clearToastLater()
+                }
+        }
     }
 
-    fun runProject(id: String) {
+    /** 点击项目：打开项目详情中枢页（动态/任务/自动化/网盘四个入口）。 */
+    fun openProject(id: String) {
         val project = _ui.value.projects.firstOrNull { it.id == id } ?: return
-        sendTask(project.command)
+        _ui.update { it.copy(overlay = Overlay.ProjectDetail(project.id, project.name)) }
+    }
+
+    /** 从项目详情在该项目下发任务：打开新会话输入框。 */
+    fun startProjectTask(projectId: String, projectName: String) {
+        val name = projectName.ifBlank { _ui.value.projects.firstOrNull { it.id == projectId }?.name.orEmpty() }
+        _ui.update {
+            it.copy(
+                draft = "",
+                hasDraftChat = true,
+                pendingProjectId = projectId,
+                pendingProjectName = name,
+                overlay = Overlay.NewChat
+            )
+        }
+    }
+
+    /** 打开项目动态子页并加载。 */
+    fun openProjectActivity(projectId: String, projectName: String) {
+        _ui.update { it.copy(overlay = Overlay.ProjectActivity(projectId, projectName)) }
+    }
+
+    /** 打开项目任务子页并加载。 */
+    fun openProjectTasks(projectId: String, projectName: String) {
+        _ui.update { it.copy(overlay = Overlay.ProjectTasks(projectId, projectName)) }
+    }
+
+    /** 打开项目自动化子页并加载。 */
+    fun openProjectAutomations(projectId: String, projectName: String) {
+        _ui.update { it.copy(overlay = Overlay.ProjectAutomations(projectId, projectName)) }
+    }
+
+    /** 打开项目计划（待办）子页。 */
+    fun openProjectPlan(projectId: String, projectName: String) {
+        _ui.update { it.copy(overlay = Overlay.ProjectPlan(projectId, projectName)) }
+    }
+
+    /** 打开项目网盘子页（空壳）并探测连接状态。 */
+    fun openProjectDrive(projectId: String, projectName: String) {
+        _ui.update { it.copy(overlay = Overlay.ProjectDrive(projectId, projectName)) }
+    }
+
+    // ---------- 重命名 ----------
+
+    /** 会话详情页点标题 → 重命名会话页。 */
+    fun openRenameSession(id: String, title: String) {
+        _ui.update { it.copy(overlay = Overlay.RenameSession(id, title)) }
+    }
+
+    /** 项目详情页点重命名 → 重命名项目页。 */
+    fun openRenameProject(id: String, name: String) {
+        _ui.update { it.copy(overlay = Overlay.RenameProject(id, name)) }
+    }
+
+    /** 提交会话重命名：成功后回到会话详情（标题已由 repo 更新）。 */
+    fun submitRenameSession(id: String, title: String) {
+        val newTitle = title.trim()
+        if (newTitle.isBlank()) return
+        viewModelScope.launch {
+            runCatching { repo.renameSession(id, newTitle) }
+                .onSuccess {
+                    _ui.update { it.copy(toast = "已重命名会话") }
+                    clearToastLater()
+                    closeOverlay()
+                }
+                .onFailure { e ->
+                    _ui.update { it.copy(toast = e.message ?: "重命名失败") }
+                    clearToastLater()
+                }
+        }
+    }
+
+    /** 提交项目重命名：成功后更新本地项目列表并回到项目详情（带新名）。 */
+    fun submitRenameProject(id: String, name: String) {
+        val newName = name.trim()
+        if (newName.isBlank()) return
+        viewModelScope.launch {
+            runCatching { repo.renameProject(id, newName) }
+                .onSuccess {
+                    _ui.update { state ->
+                        state.copy(
+                            projects = state.projects.map { if (it.id == id) it.copy(name = newName) else it },
+                            overlay = Overlay.ProjectDetail(id, newName),
+                            toast = "已重命名项目"
+                        )
+                    }
+                    clearToastLater()
+                }
+                .onFailure { e ->
+                    _ui.update { it.copy(toast = e.message ?: "重命名项目失败") }
+                    clearToastLater()
+                }
+        }
+    }
+
+    fun loadProjectActivities(projectId: String) {
+        if (!settings.isLoggedIn) return
+        _ui.update { it.copy(projectActivitiesLoading = true) }
+        viewModelScope.launch {
+            val list = runCatching { repo.listProjectActivities(projectId) }.getOrDefault(emptyList())
+            _ui.update { it.copy(projectActivities = list, projectActivitiesLoading = false) }
+        }
+    }
+
+    fun loadProjectTasks(projectId: String) {
+        if (!settings.isLoggedIn) return
+        _ui.update { it.copy(projectTasksLoading = true) }
+        viewModelScope.launch {
+            val list = runCatching { repo.listProjectTasks(projectId) }.getOrDefault(emptyList())
+            _ui.update { it.copy(projectTasks = list, projectTasksLoading = false) }
+        }
+    }
+
+    fun loadProjectAutomations(projectId: String) {
+        if (!settings.isLoggedIn) return
+        _ui.update { it.copy(projectAutomationsLoading = true) }
+        viewModelScope.launch {
+            val list = runCatching { repo.listProjectAutomations(projectId) }.getOrDefault(emptyList())
+            _ui.update { it.copy(projectAutomations = list, projectAutomationsLoading = false) }
+        }
+    }
+
+    fun loadProjectTodos(projectId: String) {
+        if (!settings.isLoggedIn) return
+        _ui.update { it.copy(projectTodosLoading = true) }
+        viewModelScope.launch {
+            val list = runCatching { repo.listProjectTodos(projectId) }.getOrDefault(emptyList())
+            _ui.update { it.copy(projectTodos = list, projectTodosLoading = false) }
+        }
+    }
+
+    fun loadProjectDrive(projectId: String) {
+        if (!settings.isLoggedIn) return
+        _ui.update {
+            it.copy(
+                projectDriveLoading = true,
+                driveEntries = emptyList(),
+                driveCurrentDir = "",
+                driveCurrentName = it.driveToken.dirName,
+                driveDirStack = emptyList(),
+            )
+        }
+        viewModelScope.launch {
+            // 已有 token 且根目录有效则复用，避免每次进页面都重新换 token。
+            val token = _ui.value.driveToken.takeIf { it.ok && it.rootFolderId.isNotBlank() }
+                ?: runCatching { repo.projectDriveToken(projectId) }.getOrDefault(DriveToken())
+            if (!token.ok || token.rootFolderId.isBlank()) {
+                _ui.update {
+                    it.copy(
+                        driveToken = token, projectDriveConnected = false, projectDriveLoading = false,
+                        driveEntries = emptyList(),
+                    )
+                }
+                return@launch
+            }
+            val result = runCatching { repo.listDriveDir(token, token.rootFolderId) }
+                .getOrDefault(WorkBuddyCloudClient.DriveDirResult(emptyList()))
+            _ui.update {
+                it.copy(
+                    driveToken = token,
+                    projectDriveConnected = true,
+                    projectDriveLoading = false,
+                    driveEntries = result.entries,
+                    driveCurrentDir = token.rootFolderId,
+                    driveCurrentName = token.dirName,
+                    driveDirStack = emptyList(),
+                )
+            }
+        }
+    }
+
+    /** 进入网盘子目录。 */
+    fun openDriveDir(entry: DriveEntry) {
+        if (!entry.isDir) return
+        val token = _ui.value.driveToken
+        if (!token.ok) return
+        _ui.update { it.copy(projectDriveLoading = true) }
+        viewModelScope.launch {
+            val result = runCatching { repo.listDriveDir(token, entry.id) }
+                .getOrDefault(WorkBuddyCloudClient.DriveDirResult(emptyList()))
+            _ui.update {
+                it.copy(
+                    projectDriveLoading = false,
+                    driveEntries = result.entries,
+                    driveCurrentDir = entry.id,
+                    driveCurrentName = entry.name,
+                    driveDirStack = it.driveDirStack + (it.driveCurrentDir to it.driveCurrentName),
+                )
+            }
+        }
+    }
+
+    /** 网盘返回上级目录。 */
+    fun driveGoUp() {
+        val stack = _ui.value.driveDirStack
+        if (stack.isEmpty()) return
+        val token = _ui.value.driveToken
+        if (!token.ok) return
+        val (parentId, parentName) = stack.last()
+        _ui.update { it.copy(projectDriveLoading = true) }
+        viewModelScope.launch {
+            val result = runCatching { repo.listDriveDir(token, parentId) }
+                .getOrDefault(WorkBuddyCloudClient.DriveDirResult(emptyList()))
+            _ui.update {
+                it.copy(
+                    projectDriveLoading = false,
+                    driveEntries = result.entries,
+                    driveCurrentDir = parentId,
+                    driveCurrentName = parentName,
+                    driveDirStack = it.driveDirStack.dropLast(1),
+                )
+            }
+        }
     }
 
     // ---------- 积分 ----------
@@ -954,11 +1372,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings = next
         accountStore.activate(next)
         prevStatus = emptyMap()
-        _ui.update { UiState.preferencesFrom(settings).copy(
-            overlay = Overlay.Accounts, projects = projectStore.load()) }
+        _ui.update { UiState.preferencesFrom(settings).copy(overlay = Overlay.Accounts) }
         repo = buildRepo()
         bindRepo()
-        if (settings.isLoggedIn) loadUsage() else openLogin()
+        if (settings.isLoggedIn) { loadUsage(); loadProjects() } else openLogin()
     }
 
     fun openLogin() {
@@ -1066,7 +1483,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 overlay = null,
                 login = LoginForm(),
                 usage = null,
-                projects = projectStore.load(),
+                projects = emptyList(),
+                pendingProjectId = null,
+                pendingProjectName = null,
                 artifactPreviews = emptyMap(),
                 history = emptyList(),
                 toast = "已退出登录"
@@ -1094,7 +1513,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 应用偏好已全局统一（所有账号共用一份），无需在账号间复制继承，
             // 直接以当前全局偏好同步 UI，再切到新账号的凭据实例即可。
             val inherited = UiState.preferencesFrom(settings)
-            _ui.update { inherited.copy(projects = projectStore.load()) }
+            _ui.update { inherited.copy(projects = emptyList()) }
             settings = candidate
             loginSettings = null
         }
@@ -1111,6 +1530,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         clearToastLater()
         loadUsage()
+        loadProjects()
     }
 
     private fun startCountdown() {
@@ -1415,20 +1835,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 二级设置子页：从「应用设置」进入，返回时必须回到「应用设置」而不是直接跳回主页。
             // 修复「三级页返回上级直接跳到一级」的导航错误。
             Overlay.DisplaySettings, Overlay.ConversationSettings, Overlay.Storage -> Overlay.AppSettings
+            // 项目子页：返回时回到项目详情中枢页。
+            is Overlay.ProjectActivity -> Overlay.ProjectDetail(child.projectId, child.projectName)
+            is Overlay.ProjectTasks -> Overlay.ProjectDetail(child.projectId, child.projectName)
+            is Overlay.ProjectAutomations -> Overlay.ProjectDetail(child.projectId, child.projectName)
+            is Overlay.ProjectPlan -> Overlay.ProjectDetail(child.projectId, child.projectName)
+            is Overlay.ProjectDrive -> Overlay.ProjectDetail(child.projectId, child.projectName)
+            is Overlay.RenameSession -> Overlay.TaskDetail(child.id)
+            is Overlay.RenameProject -> Overlay.ProjectDetail(child.projectId, child.oldName)
+            // 思考详情页 / 全过程页：返回会话详情。taskDetailReturn 保持不动（leaveTaskDetail 时才消费）。
+            is Overlay.ThoughtDetail -> Overlay.TaskDetail(child.taskId)
+            is Overlay.StepsDetail -> Overlay.TaskDetail(child.taskId)
+            // 会话详情：若从项目任务列表等二级页进入，返回到来源页；否则回主页。
+            is Overlay.TaskDetail -> state.taskDetailReturn
             else -> null
         }
+        // 离开思考详情页即清空文本快照，避免下一轮进入时残留上一轮思考。
+        val leavingThought = state.overlay is Overlay.ThoughtDetail
         if (parent != null) {
             _ui.update {
                 it.copy(
                     overlay = parent,
                     modelPickerReturnId = null,
-                    workspace = if (state.overlay is Overlay.Workspace) null else it.workspace
+                    // 离开会话详情时消费掉返回目标；从重命名页返回详情时保留。
+                    taskDetailReturn = if (state.overlay is Overlay.TaskDetail) null else it.taskDetailReturn,
+                    workspace = if (state.overlay is Overlay.Workspace) null else it.workspace,
+                    thoughtDetailText = if (leavingThought) "" else it.thoughtDetailText,
+                    thoughtDetailLive = if (leavingThought) false else it.thoughtDetailLive,
                 )
             }
             if (parent is Overlay.TaskDetail) startHistoryWatcher(parent.id)
         } else {
             _ui.update {
                 it.copy(overlay = null, history = emptyList(), replyDraft = "", modelPickerReturnId = null,
+                    taskDetailReturn = null,
+                    thoughtDetailText = if (leavingThought) "" else it.thoughtDetailText,
+                    thoughtDetailLive = if (leavingThought) false else it.thoughtDetailLive,
                     workspace = if (state.overlay is Overlay.Workspace) null else it.workspace)
             }
         }

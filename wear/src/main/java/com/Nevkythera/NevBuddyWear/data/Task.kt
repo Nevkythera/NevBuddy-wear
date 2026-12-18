@@ -48,7 +48,13 @@ data class ChatMessage(
      * 积分帧按 requestId 精确归属到对应消息（对齐官方 applyUsage），避免多轮/多请求串位。
      * 用户/思考/工具消息为 null。
      */
-    val requestId: String? = null
+    val requestId: String? = null,
+    /**
+     * 用户消息投递状态：本地乐观插入、云端 reducer 尚未确认时为 true（气泡右下角显示发送中圆环）；
+     * watcher 落地后被云端正式消息（默认 false）替换，自动切为「已发送 ✓」。
+     * 不持久化到磁盘（重启后一律视为已发送），仅 ASSISTANT/THOUGHT/TOOL 不适用。
+     */
+    val pending: Boolean = false
 )
 
 /** 云端可选模型。 */

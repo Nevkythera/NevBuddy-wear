@@ -55,7 +55,10 @@ import com.Nevkythera.NevBuddyWear.presentation.plus
 import com.Nevkythera.NevBuddyWear.presentation.rememberCopyText
 
 @Composable
-fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun AboutScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val s = LocalStrings.current
     val context = LocalContext.current
     val appIcon = remember(context) {

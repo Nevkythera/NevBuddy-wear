@@ -104,6 +104,12 @@ fun projectTimeline(
      * 仅整轮折叠 + 用户开启「显示实时思考过程」+ 会话执行中时才传 true。
      */
     liveThought: Boolean = false,
+    /**
+     * 最新一轮正在思考、尚无正文时，追加一张空的「最终回答卡」作为左下角呼吸环载体。
+     * 它与正文落地后的最终回答卡共用稳定 key（msg:{turn}:final），因此正文到位时
+     * 是同一张卡的内容替换，而非卡片切换——由卡片自身的状态驱动显隐，不额外挂卡。
+     */
+    thinking: Boolean = false,
 ): List<ChatItem> {
     if (messages.isEmpty()) return emptyList()
     // 空白助手消息（流式刚起头的那一帧、或云端补的空分片）不占位，也不进步骤组。
@@ -156,8 +162,38 @@ fun projectTimeline(
     if (liveThoughtText.isNotBlank()) {
         items += ChatItem.LiveThought(liveTurn!!, liveThoughtText)
     }
+    // 思考中占位空回答卡：最新一轮还没有正文时，也要让「最终回答卡」显现出来承载呼吸环。
+    // 用与正文落地后相同的轮级 key，保证是同一张卡的显隐/内容切换，而不是额外挂一张卡。
+    if (thinking) {
+        val lastTurn = selected.lastOrNull()?.first
+        val hasFinalAnswer = items.any { it is ChatItem.Single && it.finalAnswer && it.key == "msg:$lastTurn:final" }
+        if (lastTurn != null && !hasFinalAnswer) {
+            items += ChatItem.Single(ChatMessage(ChatRole.ASSISTANT, ""), "msg:$lastTurn:final", finalAnswer = true)
+        }
+    }
     return items
 }
+
+/**
+ * 取某一轮某个折叠组的完整步骤（全过程），供「展开更早的 N 个步骤」独立页展示。
+ *
+ * 直接复用 [projectTimeline] 的投影逻辑，保证与会话里点开的那个折叠组内容一致：
+ * - [turn] / [ordinal] 定位到具体的 [ChatItem.Steps]（WHOLE 模式 ordinal 恒 0，BODY 模式同轮可能多组）；
+ * - 用 recentTurns=0（全部）与 liveThought=false（思考不领出）投影，拿到的 steps 是该组的完整列表，
+ *   不受会话页「显示窗口」裁剪或实时思考领出的影响。
+ *
+ * 找不到对应组（例如 history 已变化）返回空列表，页面据此显示空态。
+ */
+fun stepsOfTurn(
+    messages: List<ChatMessage>,
+    mode: FoldMode = FoldMode.WHOLE,
+    turn: Int,
+    ordinal: Int = 0,
+): List<ChatMessage> =
+    projectTimeline(messages, mode, recentTurns = 0, liveThought = false)
+        .filterIsInstance<ChatItem.Steps>()
+        .firstOrNull { it.turn == turn && it.ordinal == ordinal }
+        ?.steps ?: emptyList()
 
 /**
  * 按「用户提问」计轮，只保留最近 [limit] 轮（连同每轮的中间消息）。
@@ -181,6 +217,55 @@ fun trimRecentTurns(messages: List<ChatMessage>, limit: Int): List<ChatMessage> 
     return messages
 }
 
+/**
+ * 取指定轮内的全部思考文本（合并为一整段），供「思考过程」独立详情页动态输出。
+ *
+ * 轮号推导与 [projectTimeline] 一致（USER 为锚点）。[turn] < 0 表示最新一轮——
+ * 会话里的「正在思考」入口就用它跟随当前轮增长：history 每写入一段思考，详情页
+ * 重新投影即拿到更长的文本，实现流式输出。
+ */
+fun thoughtTextOfTurn(messages: List<ChatMessage>, turn: Int = -1): String {
+    if (messages.isEmpty()) return ""
+    val tagged = mutableListOf<Pair<Int, ChatMessage>>()
+    var t = 0
+    var seenUser = false
+    for (m in messages) {
+        if (m.role == ChatRole.USER) {
+            if (seenUser) t++
+            seenUser = true
+        }
+        tagged += t to m
+    }
+    val target = if (turn >= 0) turn else tagged.last().first
+    return tagged
+        .filter { it.first == target && it.second.role == ChatRole.THOUGHT && it.second.text.isNotBlank() }
+        .joinToString("\n") { it.second.text.trim() }
+}
+
+/**
+ * 当前是否处于「思考中」阶段——供助手总结卡片左下角的呼吸指示器判定。
+ *
+ * 口径：任务在执行，且当前轮（最后一个 USER 提问之后）最后一条非空消息是深度思考分片
+ * （[ChatRole.THOUGHT]）。一旦 agent 转入工具调用（TOOL）或正文输出（ASSISTANT 总结），
+ * 即返回 false——指示器「只在思考时显示，调用工具或其他都不显示」。
+ * 纯思考分片尚未产出（当前轮还是 USER）时也返回 false。
+ */
+fun isThinkingNow(messages: List<ChatMessage>, working: Boolean): Boolean {
+    if (!working || messages.isEmpty()) return false
+    var seenUser = false
+    var lastContent: ChatMessage? = null
+    for (m in messages) {
+        if (m.role == ChatRole.USER) {
+            seenUser = true
+            lastContent = null
+            continue
+        }
+        if (!seenUser) continue
+        if (m.text.isNotBlank()) lastContent = m
+    }
+    return lastContent?.role == ChatRole.THOUGHT
+}
+
 /** 当前消息列表按「用户提问」计，一共有多少轮（用于「显示更早」判断是否有更早内容）。 */
 fun countTimelineTurns(messages: List<ChatMessage>): Int {
     var turns = 0
@@ -195,7 +280,13 @@ fun countTimelineTurns(messages: List<ChatMessage>): Int {
 }
 
 private fun singleOf(tagged: TaggedMessage, finalAnswer: Boolean = false): ChatItem.Single =
-    ChatItem.Single(tagged.message, "msg:${tagged.turn}:${tagged.seq}", finalAnswer)
+    ChatItem.Single(
+        tagged.message,
+        // 最终回答卡用轮级稳定 key：思考阶段的占位空卡与正文落地后的正卡共用此 key，
+        // Compose 视为同一张卡，仅内容切换（空→正文），不会重建或另挂一张卡。
+        if (finalAnswer) "msg:${tagged.turn}:final" else "msg:${tagged.turn}:${tagged.seq}",
+        finalAnswer
+    )
 
 private fun projectWholeTurn(turnMessages: List<TaggedMessage>, items: MutableList<ChatItem>) {
     val finalIndex = turnMessages.indexOfLast { it.message.isFinalAnswer() }

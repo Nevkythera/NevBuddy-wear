@@ -34,6 +34,7 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.Nevkythera.NevBuddyWear.data.RemoteModel
 import com.Nevkythera.NevBuddyWear.presentation.LocalStrings
+import com.Nevkythera.NevBuddyWear.presentation.plus
 import com.Nevkythera.NevBuddyWear.presentation.rememberClickHaptic
 import com.Nevkythera.NevBuddyWear.vm.AppViewModel
 import kotlinx.coroutines.flow.map
@@ -73,12 +74,13 @@ internal fun ModelPickerContent(
     val haptic = rememberClickHaptic()
 
     ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp),
-        scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) {
+        scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp)
+            // 用 ScreenScaffold 传入的 padding：top 含 TimeText 预留，避免内容顶到时间文字。
+            contentPadding = padding + PaddingValues(horizontal = 12.dp)
         ) {
             item(key = "header") {
                 ListHeader(

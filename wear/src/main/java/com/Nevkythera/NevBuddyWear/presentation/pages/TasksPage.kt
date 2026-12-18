@@ -33,11 +33,12 @@ internal fun ConversationList(state: UiState, onNew: () -> Unit, onOpen: (String
     val s = LocalStrings.current
     val list = rememberScalingLazyListState()
     val haptic = rememberClickHaptic()
-    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = list, modifier = modifier, contentPadding = PaddingValues(0.dp),
+    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = list, modifier = modifier,
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(list) }) { padding ->
         ShapeAwareScalingLazyColumn(state = list, modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = padding + PaddingValues(horizontal = 12.dp)) {
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding。
+            contentPadding = padding) {
             item(key = "header") {
                 ListHeader { Text(s.tabTasks, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
             }

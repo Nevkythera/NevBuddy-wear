@@ -77,7 +77,6 @@ fun AppSettingsScreen(
         timeText = { ShapeAwareTimeText() },
         scrollState = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(0.dp),
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) },
         edgeButton = {
             com.Nevkythera.NevBuddyWear.presentation.components.SquareEdgeButton(onClick = onBack) {
@@ -91,7 +90,8 @@ fun AppSettingsScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = padding + PaddingValues(horizontal = 12.dp)
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding（含圆屏边缘与 TimeText 预留）。
+            contentPadding = padding
         ) {
             item {
                 ListHeader(

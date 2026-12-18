@@ -150,12 +150,12 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
         settingsUnavailable = true
     }
     BackHandler { goBack() }
-    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = state, contentPadding = PaddingValues(0.dp)) { padding ->
+    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = state) { padding ->
         ShapeAwareScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize()
             .testTag(if (listing == null) "picker-loading" else "picker:${folder?.absolutePath.orEmpty()}"),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            // 用 ScreenScaffold 传入的 padding：top 含 TimeText 预留。
-            contentPadding = padding + PaddingValues(horizontal = 12.dp)) {
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding（含圆屏边缘与 TimeText 预留）。
+            contentPadding = padding) {
             item { ListHeader { Text(if (imagesOnly) { if (zh) "选择图片" else "Choose image" } else { if (zh) "选择文件" else "Choose file" }) } }
             if (folder != null) {
                 item { Text(folder.absolutePath, style = MaterialTheme.typography.bodySmall) }

@@ -75,7 +75,8 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
         ShapeAwareScalingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = padding + PaddingValues(horizontal = 14.dp)
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding（含圆屏边缘与 TimeText 预留）。
+            contentPadding = padding
         ) {
             item { ListHeader { Text(s.growthPlan) } }
             when {

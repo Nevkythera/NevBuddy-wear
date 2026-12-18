@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,13 +89,11 @@ import com.Nevkythera.NevBuddyWear.presentation.components.rememberChatTransform
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareTimeText
 import com.Nevkythera.NevBuddyWear.presentation.components.nevaShimmer
-import com.Nevkythera.NevBuddyWear.presentation.components.nevaShimmerBehindContent
-import com.Nevkythera.NevBuddyWear.presentation.ChatShapes
 import com.Nevkythera.NevBuddyWear.presentation.InputBar
 import com.Nevkythera.NevBuddyWear.presentation.LiveThoughtCard
 import com.Nevkythera.NevBuddyWear.presentation.LocalStrings
 import com.Nevkythera.NevBuddyWear.presentation.MessageBubble
-import com.Nevkythera.NevBuddyWear.presentation.plus
+import com.Nevkythera.NevBuddyWear.presentation.bottomAtLeast
 import com.Nevkythera.NevBuddyWear.presentation.rememberClickHaptic
 import com.Nevkythera.NevBuddyWear.presentation.statusLabelOf
 import com.Nevkythera.NevBuddyWear.vm.AppViewModel
@@ -244,7 +241,6 @@ private fun ConversationPage(
     val ask = task.ask?.takeIf { task.status == TaskStatus.BLOCKED }
     val loadingEmptyHistory = state.historyLoading && state.history.isEmpty()
     val waitingForFirstMessage = state.history.isEmpty() && task.status == TaskStatus.WORKING
-    val showPendingReply = state.historyBusy && !loadingEmptyHistory && !waitingForFirstMessage
     // 对话流折叠：把消息投影成渲染项（整轮折叠 / 只折思考与工具），全局设置生效。
     // 渲染窗口：默认只渲染最近 historyTurns 轮，更早的点「显示更早」逐次展开 extraTurns。
     var extraTurns by remember(state.activeTaskId) { mutableIntStateOf(0) }
@@ -256,13 +252,10 @@ private fun ConversationPage(
         task.status == TaskStatus.WORKING
     // 「思考中」判定：任务执行中且当前轮最后一条非空消息是深度思考分片。
     // 调工具 / 输出正文 / 轮次结束均为 false。上移到投影前，用于让「最终回答卡」在
-    // 思考阶段以空壳显现（承载呼吸环），而不是另挂一张占位卡。
+    // 思考阶段以空壳显现（承载右下角的形变环指示器），而不是另挂一张占位卡。
     val thinkingNow = remember(state.history, task.status) {
         isThinkingNow(state.history, task.status == TaskStatus.WORKING)
     }
-    // 思考阶段由带呼吸环的最终回答卡承担「思考中」指示，抑制额外的占位卡，避免两张卡并存。
-    // 调工具/输出正文等 thinkingNow=false 的在途阶段仍显示占位卡。
-    val showPendingCard = showPendingReply && !thinkingNow
     val timeline = remember(state.history, state.foldMode, effectiveTurns, showLiveThought, thinkingNow) {
         projectTimeline(
             state.history, state.foldMode, recentTurns = effectiveTurns,
@@ -297,10 +290,12 @@ private fun ConversationPage(
     }
     // 会话页内 LATEST_MESSAGE 之前的 item 数（header/sync/error/actions/artifacts/workspace 已移至第 1 页）。
     // 折叠后条目数以 timeline 为准（投影会把一轮里的多个步骤收成一个）。
+    // LATEST_MESSAGE 的真实索引 = 「显示更早」入口(0/1) + timeline 项 + ASK_CARD(0/1)。
+    // 旧版漏算 ASK_CARD，ask 出现时 scrollToItem 会少滚一格、定位偏移。
     val conversationEndIndex =
         (if (loadingEmptyHistory || waitingForFirstMessage) 1 else timeline.size) +
-        (if (showPendingCard) 1 else 0) +
-        (if (hasEarlier) 1 else 0) // 「显示更早」入口占一个 item
+        (if (hasEarlier) 1 else 0) + // 「显示更早」入口占一个 item
+        (if (ask != null) 1 else 0)  // 提问卡占一个 item
     // 迁移后会话页末项就是 LATEST_MESSAGE（停止/产物/工作区卡片已移到第 1 页），
     // 不再需要旧版「把末尾锚点顶到距底 reserve、给后面的卡片腾位置」的推算：
     // 滚到物理底部（canScrollForward == false）即视为「在最新」，与容器锚点/缩放无关。
@@ -309,32 +304,38 @@ private fun ConversationPage(
     }
     val latestVisible by rememberUpdatedState(atLatest)
     var followLatest by remember { mutableStateOf(true) }
-    var rotaryScrolling by remember { mutableStateOf(false) }
     val scrollTracker = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f) followLatest = false
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && consumed.y != 0f) followLatest = latestVisible
+                // 用户一开始滚动（触摸/fling）就暂停跟随，避免浏览历史时被新消息拽回底部。
+                // 不再在 onPostScroll 里按 canScrollForward 逐帧恢复：TransformingLazyColumn
+                // 的 item 高度随滚动形变，canScrollForward 在滚动中会抖动，逐帧写回 followLatest
+                // 会把正在看历史的用户误判为"跟随中"，history 一刷新就位移。
+                if (available.y != 0f) followLatest = false
                 return Offset.Zero
             }
         }
     }
     suspend fun scrollToLatest() {
-        // 滚到列表末项（LATEST_MESSAGE / ASK_CARD）并贴合物理底部。底部留白由
+        // 已在底部就不再滚：scrollToItem 即便目标不变也可能触发一次布局跳动，
+        // 叠在形变高度上就是肉眼可见的"位移一下"。
+        if (atLatest) return
+        // 滚到列表末项（LATEST_MESSAGE）并贴合物理底部。底部留白由
         // contentPadding.bottom = ChatConversationBottomInset 提供，保证末条消息完整显示在
-        // 输入条与分页条上方。旧版用 -(height - reserve) 负 offset 硬顶，是为末项后还有
-        // 控制卡片预留空间；卡片迁移后该 offset 会被 maxScroll 钳制，导致定位偏移/遮挡。
+        // 输入条与分页条上方。
         listState.scrollToItem(conversationEndIndex)
     }
     val hasConversation = state.history.isNotEmpty() || ask != null
     LaunchedEffect(listState) {
+        // 只在一次"真实滚动结束"后按稳定位置恢复跟随：滚动停止时 canScrollForward 已定，
+        // 不依赖滚动中途的抖动值。首个初始值 false 被 wasScrolling 挡掉，保留进入会话时
+        // followLatest=true（首次 history 加载能滚到最新）。表冠/触摸/fling 统一走这里。
+        var wasScrolling = false
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling && rotaryScrolling) {
-                rotaryScrolling = false
+            if (scrolling) {
+                wasScrolling = true
+            } else if (wasScrolling) {
+                wasScrolling = false
                 followLatest = latestVisible
             }
         }
@@ -350,7 +351,6 @@ private fun ConversationPage(
     ScreenScaffold(
         scrollState = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(0.dp),
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         timeText = { ShapeAwareTimeText() }
     ) { padding ->
@@ -361,42 +361,19 @@ private fun ConversationPage(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(scrollTracker)
                 .onPreRotaryScrollEvent {
-                    rotaryScrolling = true
-                    followLatest = false
+                    followLatest = false // 表冠开始滚动即暂停跟随，停止后由 snapshotFlow 恢复
                     false // 不消费，交由 TLC 内置 rotaryScrollable 处理
                 },
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            // top 用 ScreenScaffold 传入的 padding（含 TimeText 预留），bottom 留给输入条/分页条。
-            contentPadding = padding + PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                bottom = ChatConversationBottomInset
-            )
+            // 完全照搬官方 padding（圆屏边缘 + TimeText 顶部预留）；底部浮层输入条/分页条
+            // 用 bottomAtLeast 抬到足够高度，取「官方底部预留」与「浮层占用」较大值，不双重叠加。
+            contentPadding = padding.bottomAtLeast(ChatConversationBottomInset)
         ) {
-            // 对话消息（加载态由外层全屏覆盖层呈现，这里只留一个占位以维持索引）
-            if (loadingEmptyHistory) {
+            // 对话消息（加载态由外层全屏覆盖层呈现，这里只留一个占位以维持索引）。
+            // 等待首条消息阶段不再挂任何单独卡片——思考状态由最终回答卡（带积分的总结卡）
+            // 内的形变环指示器承载，正文落地后同一张卡换内容，不额外出现占位卡。
+            if (loadingEmptyHistory || waitingForFirstMessage) {
                 item(key = "loading-placeholder") { Spacer(Modifier.height(1.dp)) }
-            } else if (waitingForFirstMessage) {
-                // 正在执行中（等待首条消息）：不再显示「思考中」文字卡——思考状态由形变环
-                // 指示器组件承担（卡片右下角），与最终回答卡里的指示器保持一致。
-                item(key = "thinking-shell") {
-                    ChatItemSurface(transformSpec, itemTransformEnabled) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(ChatShapes.card)
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .nevaShimmerBehindContent(ChatShapes.card)
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.CenterEnd
-                        ) {
-                            com.Nevkythera.NevBuddyWear.presentation.components.MorphingRingIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                diameter = 20.dp,
-                            )
-                        }
-                    }
-                }
             } else {
                 // 渲染窗口之外的更早历史：点一次再多展开一页（每次 +historyTurns 轮）。
                 if (hasEarlier) {
@@ -424,7 +401,7 @@ private fun ConversationPage(
                                 showThoughts = state.showThoughts,
                                 // 当前执行轮的最终回答不显示积分（连占位都不渲染）；执行完成后自然显现。
                                 showCredits = item.finalAnswer && item.key != activeFinalAnswerKey,
-                                // 思考中：只在当前轮的最终回答卡片左下角显示呼吸环；
+                                // 思考中：只在当前轮的最终回答卡片（带积分的总结卡）右下角显示形变环；
                                 // 调用工具 / 输出正文时 thinkingNow=false，历史轮也不显示。
                                 thinking = thinkingNow && item.key == activeFinalAnswerKey,
                                 onOpenThought = openHistoryThought,
@@ -448,29 +425,6 @@ private fun ConversationPage(
                                 item.text,
                                 onClick = { actions.openThoughtDetail(task.id, item.text, live = true, turn = item.turn) }
                             )
-                        }
-                    }
-                }
-                // 追问等待云端回复：正在执行中的卡片，铺 Neva 微光（亮带在内容之下）。
-                // 不再显示「思考中」文字/转圈——等待态由右下角的形变环组件统一承担。
-                if (showPendingCard) {
-                    item {
-                        ChatItemSurface(transformSpec, itemTransformEnabled) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 6.dp)
-                                    .clip(ChatShapes.card)
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .nevaShimmerBehindContent(ChatShapes.card)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.CenterEnd
-                            ) {
-                                com.Nevkythera.NevBuddyWear.presentation.components.MorphingRingIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    diameter = 20.dp,
-                                )
-                            }
                         }
                     }
                 }
@@ -517,7 +471,6 @@ private fun ControlPage(
     ScreenScaffold(
         scrollState = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(0.dp),
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         timeText = { ShapeAwareTimeText() }
     ) { padding ->
@@ -526,12 +479,8 @@ private fun ControlPage(
             modifier = Modifier.fillMaxSize()
                 .rotaryScrollable(RotaryScrollableDefaults.behavior(listState), rotaryFocus),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            // top 用 ScreenScaffold 传入的 padding（含 TimeText 预留），bottom 留给输入条/分页条。
-            contentPadding = padding + PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                bottom = ChatBottomInset
-            )
+            // 完全照搬官方 padding；底部浮层用 bottomAtLeast 取较大值，避免与官方底部预留双重叠加。
+            contentPadding = padding.bottomAtLeast(ChatBottomInset)
         ) {
             // 1) 对话标题（含状态）
             item(key = "header") {

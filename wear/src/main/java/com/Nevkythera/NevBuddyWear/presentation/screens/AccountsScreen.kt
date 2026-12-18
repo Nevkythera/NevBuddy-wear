@@ -31,7 +31,8 @@ fun AccountsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
             }
         }) { padding ->
         ShapeAwareScalingLazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
-            contentPadding = padding + PaddingValues(horizontal = 12.dp)) {
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding（含圆屏边缘与 TimeText 预留）。
+            contentPadding = padding) {
             item { ListHeader { Text(if (zh) "账号管理" else "Accounts") } }
             items(accounts, key = { it.profileId }) { account ->
                 val selected = account.profileId == com.Nevkythera.NevBuddyWear.data.AccountStore.activeId(androidx.compose.ui.platform.LocalContext.current)

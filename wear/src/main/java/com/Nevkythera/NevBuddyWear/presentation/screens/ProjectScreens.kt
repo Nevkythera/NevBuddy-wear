@@ -55,13 +55,13 @@ fun ProjectDetailScreen(
     ScreenScaffold(
         scrollState = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(0.dp),
         timeText = { ShapeAwareTimeText() },
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
     ) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,
-            contentPadding = padding + PaddingValues(horizontal = 12.dp)
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding（含圆屏边缘与 TimeText 预留）。
+            contentPadding = padding
         ) {
             item {
                 ListHeader(modifier = Modifier.fillMaxWidth()) {
@@ -143,13 +143,13 @@ private fun ProjectListScaffold(
     ScreenScaffold(
         scrollState = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(0.dp),
         timeText = { ShapeAwareTimeText() },
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
     ) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,
-            contentPadding = padding + PaddingValues(horizontal = 12.dp)
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding（含圆屏边缘与 TimeText 预留）。
+            contentPadding = padding
         ) {
             item { ListHeader(modifier = Modifier.fillMaxWidth()) { Text(header, maxLines = 2, overflow = TextOverflow.Ellipsis) } }
             when {
@@ -429,13 +429,13 @@ fun ProjectDriveScreen(
     ScreenScaffold(
         scrollState = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(0.dp),
         timeText = { ShapeAwareTimeText() },
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
     ) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,
-            contentPadding = padding + PaddingValues(horizontal = 12.dp)
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding（含圆屏边缘与 TimeText 预留）。
+            contentPadding = padding
         ) {
             item {
                 ListHeader(modifier = Modifier.fillMaxWidth()) {

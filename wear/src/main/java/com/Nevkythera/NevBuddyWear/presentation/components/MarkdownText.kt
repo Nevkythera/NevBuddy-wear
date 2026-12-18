@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -14,9 +16,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -25,6 +27,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.MaterialTheme
@@ -171,50 +174,51 @@ private fun MarkdownBlock(block: MdBlock, compact: Boolean) {
 }
 
 /**
- * 表格：每个单元格固定列宽并带边框（真正的格子），整张表放进横向滚动容器。
+ * 表格：列宽按内容自适应，带边框的真正的格子，整张表放进横向滚动容器。
  *
- * 关键修复：不能在 horizontalScroll 的无界宽度里用 weight —— 那会让所有列被压到最小宽度、
- * 文本全挤在最左侧。改为固定列宽后表格有固有宽度，超出屏幕即可左右滑动查看。
- * 表头用主色强调并加粗，数据行斑马纹交替底色，列按对齐标记排布。
+ * 格式对齐主流 Markdown 表格观感：
+ * - **列宽自适应**：逐列扫描表头与所有数据行，取最长文本的估算宽度作为该列宽度，
+ *   短列不再浪费空间、长列也不会挤成一团；不再一刀切固定列宽。
+ * - **内容完整**：去掉 maxLines 截断，单元格文本可完整换行；手表屏窄，宁可横向滚动
+ *   也不吞字。字号从 10.sp 提到 11.sp，正文更易读。
+ * - **不裁剪滚动内容**：圆角背景只作用于外层容器，不用 clip 包住滚动网格——否则
+ *   横向滑到边缘的单元格会被圆角切掉一块，造成「显示不全」。
+ * - **同行等高**：每行用 IntrinsicSize.Min + fillMaxHeight，单元格背景/边框上下对齐。
+ * - 表头主色强调加粗，数据行斑马纹交替，列按 :--- / :---: / ---: 对齐标记排布。
  */
 @Composable
 private fun MarkdownTable(block: MdBlock.Table) {
     if (block.header.isEmpty()) return
     val scroll = rememberScrollState()
     val columnCount = block.header.size
-    // 固定列宽：比旧版 44dp 明显加宽，增大单元格文本显示范围；宽表超出屏幕即可横向滚动。
-    val cellWidth = 96.dp
-    val cellPadding = 8.dp
+    val cellPadding = 6.dp
     val borderColor = MaterialTheme.colorScheme.outlineVariant
+    // 列宽只依赖表格内容，remember 避免每次重组重算。
+    val widths = remember(block) { estimateColumnWidths(block) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
             .padding(4.dp),
     ) {
-        // 横向滚动只包住表格网格；内层 Column 采用固有宽度（由各单元格固定宽度决定），
-        // 因此表格总宽可超过屏幕宽度并左右滑动。
         Row(modifier = Modifier.horizontalScroll(scroll)) {
             Column {
-                // 表头
                 TableRow(
                     cells = block.header,
                     alignments = block.alignments,
                     columnCount = columnCount,
-                    cellWidth = cellWidth,
+                    widths = widths,
                     cellPadding = cellPadding,
                     borderColor = borderColor,
                     header = true,
                 )
-                // 数据行（斑马纹）
                 block.rows.forEachIndexed { rowIndex, cells ->
                     TableRow(
                         cells = cells,
                         alignments = block.alignments,
                         columnCount = columnCount,
-                        cellWidth = cellWidth,
+                        widths = widths,
                         cellPadding = cellPadding,
                         borderColor = borderColor,
                         header = false,
@@ -226,18 +230,49 @@ private fun MarkdownTable(block: MdBlock.Table) {
     }
 }
 
+/**
+ * 逐列估算宽度：取该列表头 + 所有数据行里「最长文本」的近似显示宽度。
+ *
+ * 手表上中英文混排，用一个粗略但保守的字符宽度估算：ASCII 按 6.dp、CJK 按 11.dp，
+ * 再额外留一点余量给行内粗体/代码标记。上下限 [56.dp, 220.dp]：太窄挤字、太宽
+ * 一张表几乎全是空白横向滚不完。宽度算出来后整列固定，保证左右行对齐。
+ */
+private fun estimateColumnWidths(block: MdBlock.Table): List<Dp> {
+    val columnCount = block.header.size
+    return (0 until columnCount).map { col ->
+        var widest = block.header.getOrNull(col).orEmpty()
+        for (row in block.rows) {
+            val cell = row.getOrNull(col).orEmpty()
+            if (displayWidth(cell) > displayWidth(widest)) widest = cell
+        }
+        val measured = displayWidth(widest) + 12.dp // padding + 边框余量
+        measured.coerceIn(56.dp, 220.dp)
+    }
+}
+
+/** 粗略估算一段文本的显示宽度（dp）：ASCII 窄、CJK 宽，行内标记符号本身不占位。 */
+private fun displayWidth(raw: String): Dp {
+    var dp = 0.dp
+    for (ch in raw) {
+        if (ch == '*' || ch == '`' || ch == '~') continue
+        dp += if (ch.code > 0x7f) 11.dp else 6.dp
+    }
+    return dp
+}
+
 @Composable
 private fun TableRow(
     cells: List<String>,
     alignments: List<MdBlock.Table.Align>,
     columnCount: Int,
-    cellWidth: androidx.compose.ui.unit.Dp,
-    cellPadding: androidx.compose.ui.unit.Dp,
+    widths: List<Dp>,
+    cellPadding: Dp,
     borderColor: androidx.compose.ui.graphics.Color,
     header: Boolean,
     shaded: Boolean = false,
 ) {
-    Row {
+    // IntrinsicSize.Min 让同行各单元格高度一致（由内容最多的一格决定），背景/边框上下对齐。
+    Row(modifier = Modifier.height(IntrinsicSize.Min)) {
         for (col in 0 until columnCount) {
             val cell = cells.getOrNull(col).orEmpty()
             val align = alignments.getOrNull(col) ?: MdBlock.Table.Align.LEFT
@@ -254,7 +289,8 @@ private fun TableRow(
             }
             Box(
                 modifier = Modifier
-                    .width(cellWidth)
+                    .width(widths.getOrNull(col) ?: 72.dp)
+                    .fillMaxHeight()
                     .border(0.5.dp, borderColor)
                     .let { if (cellBg != null) it.background(cellBg) else it }
                     .padding(cellPadding),
@@ -263,12 +299,13 @@ private fun TableRow(
                 Text(
                     inlineText(cell),
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
                         fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
                         color = if (header) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface,
                     ),
-                    maxLines = 6,
+                    // 不设 maxLines：宁可换行完整显示，也不吞掉内容。
                 )
             }
         }

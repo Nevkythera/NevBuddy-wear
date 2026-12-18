@@ -105,7 +105,7 @@ fun projectTimeline(
      */
     liveThought: Boolean = false,
     /**
-     * 最新一轮正在思考、尚无正文时，追加一张空的「最终回答卡」作为左下角呼吸环载体。
+     * 最新一轮正在思考、尚无正文时，追加一张空的「最终回答卡」作为右下角形变环指示器载体。
      * 它与正文落地后的最终回答卡共用稳定 key（msg:{turn}:final），因此正文到位时
      * 是同一张卡的内容替换，而非卡片切换——由卡片自身的状态驱动显隐，不额外挂卡。
      */
@@ -162,7 +162,7 @@ fun projectTimeline(
     if (liveThoughtText.isNotBlank()) {
         items += ChatItem.LiveThought(liveTurn!!, liveThoughtText)
     }
-    // 思考中占位空回答卡：最新一轮还没有正文时，也要让「最终回答卡」显现出来承载呼吸环。
+    // 思考中占位空回答卡：最新一轮还没有正文时，也要让「最终回答卡」显现出来承载右下角形变环。
     // 用与正文落地后相同的轮级 key，保证是同一张卡的显隐/内容切换，而不是额外挂一张卡。
     if (thinking) {
         val lastTurn = selected.lastOrNull()?.first
@@ -243,7 +243,7 @@ fun thoughtTextOfTurn(messages: List<ChatMessage>, turn: Int = -1): String {
 }
 
 /**
- * 当前是否处于「思考中」阶段——供助手总结卡片左下角的呼吸指示器判定。
+ * 当前是否处于「思考中」阶段——供助手总结卡片（带积分的最终回答卡）右下角的形变环指示器判定。
  *
  * 口径：任务在执行，且当前轮（最后一个 USER 提问之后）最后一条非空消息是深度思考分片
  * （[ChatRole.THOUGHT]）。一旦 agent 转入工具调用（TOOL）或正文输出（ASSISTANT 总结），

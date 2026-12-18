@@ -86,13 +86,14 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
     val haptic = rememberClickHaptic()
     var dialog by remember { mutableStateOf<String?>(null) }
 
-    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp),
+    ScreenScaffold(timeText = { ShapeAwareTimeText() }, scrollState = listState, modifier = modifier,
         scrollIndicator = { com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScrollIndicator(listState) }) { padding ->
         ShapeAwareScalingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = padding + PaddingValues(horizontal = 12.dp)
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding（含圆屏边缘与 TimeText 预留）。
+            contentPadding = padding
         ) {
             item {
                 ListHeader(

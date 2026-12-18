@@ -635,13 +635,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val id = _ui.value.activeTaskId ?: return
         val prompt = text.trim()
         if (prompt.isBlank()) return
+        val optimistic = _ui.value.history + ChatMessage(ChatRole.USER, prompt, pending = true)
         _ui.update {
             it.copy(
                 replyDraft = "",
-                history = it.history + ChatMessage(ChatRole.USER, prompt, pending = true),
+                history = optimistic,
                 historyBusy = true
             )
         }
+        // 乐观消息必须同步落进仓库真相源：handleTasks / watcher 会用 task.messages 整份覆盖
+        // _ui.history，只改 UI 状态会让这条消息瞬间被抹掉，直到云端 beginTurn 回执后才重新出现
+        // （表现为「发出去的消息要等发送成功才显示」）。commit 后覆盖回去的仍是这条 pending 消息，
+        // 云端正式消息落地时再自然替换为「已发送 ✓」。
+        repo.commitHistory(id, optimistic)
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { repo.reply(id, prompt) } }
         }
@@ -727,15 +733,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 clearToastLater()
                             }
                     } else {
+                        // 与 sendReply 同理：乐观 USER 消息同步提交到真相源，避免被 handleTasks /
+                        // watcher 用 task.messages 覆盖后「发送成功才显示」。
+                        val optimistic = _ui.value.history + ChatMessage(ChatRole.USER, userText, pending = true)
                         _ui.update {
                             it.copy(
                                 busy = false,
                                 overlay = Overlay.TaskDetail(taskId),
                                 replyDraft = "",
-                                history = it.history + ChatMessage(ChatRole.USER, userText, pending = true),
+                                history = optimistic,
                                 historyBusy = true
                             )
                         }
+                        repo.commitHistory(taskId, optimistic)
                         startHistoryWatcher(taskId)
                         viewModelScope.launch {
                             withContext(Dispatchers.IO) { runCatching { repo.reply(taskId, prompt, artifacts) } }

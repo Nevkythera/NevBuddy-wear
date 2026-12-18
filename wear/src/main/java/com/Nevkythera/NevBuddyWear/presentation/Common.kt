@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.AlertDialog
@@ -169,6 +170,25 @@ operator fun PaddingValues.plus(other: PaddingValues): PaddingValues {
         top = calculateTopPadding() + other.calculateTopPadding(),
         end = calculateRightPadding(dir) + other.calculateRightPadding(dir),
         bottom = calculateBottomPadding() + other.calculateBottomPadding()
+    )
+}
+
+/**
+ * 官方 padding 三边不动，仅把 bottom 抬到至少 [minBottom]——取官方底部预留与
+ * 浮层（输入条 / 回底 FAB）占用的**较大值**，而非相加。
+ *
+ * 会话/详情页的浮层控件绘制在 [ScreenScaffold] 之外，需列表底部让出空间；
+ * 官方 padding 自身已含约 10% 屏宽的底部弧边预留，若再 `+` 固定值会双重留白。
+ * 用本函数保证「满足浮层避让」且「不重复叠加官方预留」。
+ */
+@Composable
+fun PaddingValues.bottomAtLeast(minBottom: Dp): PaddingValues {
+    val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    return PaddingValues(
+        start = calculateLeftPadding(dir),
+        top = calculateTopPadding(),
+        end = calculateRightPadding(dir),
+        bottom = maxOf(calculateBottomPadding(), minBottom)
     )
 }
 
@@ -350,8 +370,9 @@ fun MessageBubble(
      */
     showCredits: Boolean = false,
     /**
-     * 是否处于「思考中」阶段。仅助手总结卡片传 true，此时在卡片左下角显示呼吸形变环；
-     * 调用工具或输出正文（总结）阶段为 false，不显示。
+     * 是否处于「思考中」阶段。仅助手总结卡片（带积分消耗的那张最终回答卡）传 true，
+     * 此时在卡片右下角显示形变环指示器——「思考中」状态只由这张总结卡承载，
+     * 不再另行安排单独的占位卡。调用工具或输出正文阶段为 false，不显示。
      */
     thinking: Boolean = false,
     /** 点击思考分片：打开独立详情页查看全文（携带该分片文本）。 */
@@ -386,16 +407,24 @@ fun MessageBubble(
                     Column {
                         com.Nevkythera.NevBuddyWear.presentation.components.MarkdownText(message.text)
                         // 「思考中」指示器：贴在助手总结卡片右下角，仅深度思考阶段显示。
-                        // 「思考中」状态完全由这个形变环组件承担，不再挂文字卡。
+                        // 文字「思考中…」+ 加粗形变环并排（文字在左、环在最右），整体靠右对齐。
                         // 调用工具 / 输出正文时不显示——由外层按 isThinkingNow 判定后传入。
                         if (thinking) {
-                            Box(
+                            Row(
                                 modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
-                                contentAlignment = Alignment.CenterEnd
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                Text(
+                                    text = LocalStrings.current.statusThinking + "…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(6.dp))
                                 com.Nevkythera.NevBuddyWear.presentation.components.MorphingRingIndicator(
                                     color = MaterialTheme.colorScheme.primary,
                                     diameter = 16.dp,
+                                    strokeWidth = 2.5.dp,
                                 )
                             }
                         }

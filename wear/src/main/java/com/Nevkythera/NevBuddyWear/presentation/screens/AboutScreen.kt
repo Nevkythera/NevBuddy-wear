@@ -73,7 +73,6 @@ fun AboutScreen(
         timeText = { ShapeAwareTimeText() },
         scrollState = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(0.dp),
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         edgeButton = {
             SquareEdgeButton(onClick = onBack) {
@@ -87,7 +86,8 @@ fun AboutScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = padding + PaddingValues(horizontal = 12.dp)
+            // 完全照搬官方：直接用 ScreenScaffold 传入的 padding（含圆屏边缘与 TimeText 预留）。
+            contentPadding = padding
         ) {
             item(key = "app") {
                 Column(

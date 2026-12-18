@@ -53,7 +53,7 @@ import com.Nevkythera.NevBuddyWear.data.TaskStatus
 import com.Nevkythera.NevBuddyWear.data.thoughtTextOfTurn
 import com.Nevkythera.NevBuddyWear.presentation.ChatShapes
 import com.Nevkythera.NevBuddyWear.presentation.LocalStrings
-import com.Nevkythera.NevBuddyWear.presentation.plus
+import com.Nevkythera.NevBuddyWear.presentation.bottomAtLeast
 import com.Nevkythera.NevBuddyWear.presentation.rememberClickHaptic
 import com.Nevkythera.NevBuddyWear.presentation.rememberCopyText
 import com.Nevkythera.NevBuddyWear.presentation.components.ShapeAwareScalingLazyColumn
@@ -151,7 +151,6 @@ fun ThoughtDetailScreen(
     ScreenScaffold(
         scrollState = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(0.dp),
         scrollIndicator = { ShapeAwareScrollIndicator(listState) },
         timeText = { ShapeAwareTimeText() }
     ) { padding ->
@@ -166,8 +165,9 @@ fun ThoughtDetailScreen(
                 }
                 .rotaryScrollable(RotaryScrollableDefaults.behavior(listState), rotaryFocus),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            // top 用 ScreenScaffold 传入的 padding（含 TimeText 预留），bottom 留给回底 FAB。
-            contentPadding = padding + PaddingValues(start = 12.dp, end = 12.dp, bottom = 46.dp)
+            // 完全照搬官方 padding（圆屏边缘 + TimeText 预留）；回底 FAB 用 bottomAtLeast 抬到
+            // 足够高度，取「官方底部预留」与「浮层占用」较大值，不双重叠加。
+            contentPadding = padding.bottomAtLeast(46.dp)
         ) {
             item(key = "thought-header") {
                 Row(

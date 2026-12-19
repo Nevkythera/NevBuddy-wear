@@ -57,13 +57,35 @@ data class ChatMessage(
     val pending: Boolean = false
 )
 
-/** 云端可选模型。 */
+/**
+ * 云端可选模型。
+ *
+ * 除模型名/credits 外，模型列表接口还返回了两个维度能力（联网获取、按模型不同）：
+ * - 思考强度：`supportsReasoning` / `supportedEfforts` / `defaultEffort` / `canDisableThinking`
+ * - 上下文窗口：`supportedContextWindows` / `defaultContextWindow` / `maxInputTokens`
+ *
+ * 这两个维度的可选项完全由云端给定，客户端不硬编码档位，也不假设所有模型都支持。
+ */
 data class RemoteModel(
     val id: String,
     val name: String,
     val isDefault: Boolean = false,
     val description: String? = null,
-    val credits: String? = null
+    val credits: String? = null,
+    val supportsReasoning: Boolean = false,
+    val onlyReasoning: Boolean = false,
+    /** 是否允许关闭思考；false 表示该模型必须思考（onlyReasoning 通常也为 true）。 */
+    val canDisableThinking: Boolean = true,
+    /** 该模型默认思考强度（联网值，如 high / medium）。 */
+    val defaultEffort: String? = null,
+    /** 该模型支持的思考强度档位（联网值，如 minimal/low/medium/high/xhigh/max）。 */
+    val supportedEfforts: List<String> = emptyList(),
+    /** 该模型支持的上下文窗口 token 数（联网值）。 */
+    val supportedContextWindows: List<Int> = emptyList(),
+    /** 该模型默认上下文窗口 token 数。 */
+    val defaultContextWindow: Int? = null,
+    /** 该模型最大输入 token 数（用于约束窗口上限）。 */
+    val maxInputTokens: Int? = null
 )
 
 /** 账号已获授权的云端 Agent（只读总览）。 */

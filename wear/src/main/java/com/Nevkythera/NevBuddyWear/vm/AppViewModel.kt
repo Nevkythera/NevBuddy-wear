@@ -162,6 +162,10 @@ data class UiState(
     val modelsLoading: Boolean = false,
     val modelsError: String? = null,
     val selectedModel: String = "",
+    /** 当前模型记忆的思考强度（null=跟随云端默认）。 */
+    val selectedThoughtLevel: String? = null,
+    /** 当前模型记忆的上下文窗口 token 数（null=跟随云端默认）。 */
+    val selectedContextWindow: Int? = null,
     val cloudModel: String? = null,
     /** 模型选择页的来处：任务 ID 表示从任务详情打开，选择后回到详情。 */
     val modelPickerReturnId: String? = null,
@@ -271,6 +275,8 @@ data class UiState(
          */
         fun preferencesFrom(s: CloudSettings): UiState = UiState(
             selectedModel = s.selectedModel,
+            selectedThoughtLevel = s.thoughtLevelFor(s.selectedModel),
+            selectedContextWindow = s.contextWindowFor(s.selectedModel),
             themeColor = s.themeColor,
             language = s.language,
             displayScale = s.displayScale,
@@ -1037,6 +1043,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             models = list,
                             modelsLoading = false,
                             selectedModel = settings.selectedModel,
+                            selectedThoughtLevel = settings.thoughtLevelFor(settings.selectedModel),
+                            selectedContextWindow = settings.contextWindowFor(settings.selectedModel),
                             modelsError = if (list.isEmpty()) "云端没有返回可选模型" else null
                         )
                     }
@@ -1047,22 +1055,68 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun chooseModel(id: String) {
+    /** 模型选择页里点某个模型：只选中并按该模型刷新强度/窗口选项，不立即返回。 */
+    fun selectModelInPicker(id: String) {
         settings.selectedModel = id
-        val returnId = _ui.value.modelPickerReturnId
         _ui.update {
             it.copy(
                 selectedModel = id,
+                selectedThoughtLevel = settings.thoughtLevelFor(id),
+                selectedContextWindow = settings.contextWindowFor(id)
+            )
+        }
+    }
+
+    /** 模型选择页「完成」：把选中模型应用到会话并返回来处。 */
+    fun finishModelPicker() {
+        val id = _ui.value.selectedModel
+        val returnId = _ui.value.modelPickerReturnId
+        _ui.update {
+            it.copy(
                 overlay = returnId?.let { overlayId -> Overlay.TaskDetail(overlayId) } ?: Overlay.NewChat,
                 modelPickerReturnId = null
             )
         }
-        if (returnId != null) {
+        if (id.isNotBlank() && returnId != null) {
             repo.applyModelNow(returnId)
             refreshCloudModel(returnId)
             startHistoryWatcher(returnId)
         }
         showToast("已切换模型")
+    }
+
+    /** 兼容旧入口：选模型并直接返回（当前模型选择页改走 select + finish 两步）。 */
+    fun chooseModel(id: String) {
+        selectModelInPicker(id)
+        finishModelPicker()
+    }
+
+    /**
+     * 为当前模型设置思考强度。level 为 null / "default" 表示跟随云端默认（不主动下发）。
+     * 从任务详情进入时即时下发到活跃会话，让改动在当前会话的下一轮生效。
+     */
+    fun chooseThoughtLevel(level: String?) {
+        val model = _ui.value.selectedModel
+        if (model.isBlank()) return
+        settings.setThoughtLevel(model, level?.takeIf { it != "default" })
+        _ui.update { it.copy(selectedThoughtLevel = settings.thoughtLevelFor(model)) }
+        applyConfigToReturnSession()
+        showToast("已更新思考强度")
+    }
+
+    /** 为当前模型设置上下文窗口（token 数）；null 表示跟随云端默认。 */
+    fun chooseContextWindow(tokens: Int?) {
+        val model = _ui.value.selectedModel
+        if (model.isBlank()) return
+        settings.setContextWindow(model, tokens)
+        _ui.update { it.copy(selectedContextWindow = settings.contextWindowFor(model)) }
+        applyConfigToReturnSession()
+        showToast("已更新上下文窗口")
+    }
+
+    /** 模型选择页若从任务详情进入，把当前模型记忆的配置即时下发到该会话。 */
+    private fun applyConfigToReturnSession() {
+        _ui.value.modelPickerReturnId?.let { repo.applyModelConfigNow(it) }
     }
 
     // ---------- 云端项目（BETA） ----------

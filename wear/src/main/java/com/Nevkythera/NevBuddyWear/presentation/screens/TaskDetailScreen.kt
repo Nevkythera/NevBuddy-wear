@@ -48,10 +48,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -302,15 +300,18 @@ private fun ConversationPage(
     val atLatest by remember(listState) {
         derivedStateOf { !listState.canScrollForward }
     }
-    val latestVisible by rememberUpdatedState(atLatest)
+    // 自动跟随开关——关键：只降不升。
+    // 进入会话时默认 true（首帧能滚到最新）；用户一旦主动滚动（触摸/fling/表冠）就永久关闭，
+    // 之后只由「明确的用户意图」重新打开：点「跳到最新」、或自己发出新消息。
+    // 绝不在「滚动停止」时按 canScrollForward 恢复——TransformingLazyColumn 的 item 高度随
+    // 滚动形变，滚动刚停那一帧 canScrollForward 尚未稳定，误判为「已在底部」就会把跟随设回
+    // true；随后 watcher 每 3 秒整份替换 history / 流式文本增长都会重启滚动 effect，把列表
+    // 猛拽一下——这正是「每滚一轮位移一下」的根因。跟随关掉后，任何后台刷新都不会再动列表。
     var followLatest by remember { mutableStateOf(true) }
     val scrollTracker = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                // 用户一开始滚动（触摸/fling）就暂停跟随，避免浏览历史时被新消息拽回底部。
-                // 不再在 onPostScroll 里按 canScrollForward 逐帧恢复：TransformingLazyColumn
-                // 的 item 高度随滚动形变，canScrollForward 在滚动中会抖动，逐帧写回 followLatest
-                // 会把正在看历史的用户误判为"跟随中"，history 一刷新就位移。
+                // 用户一开始滚动（触摸/fling）就关闭跟随，且不再自动恢复。
                 if (available.y != 0f) followLatest = false
                 return Offset.Zero
             }
@@ -326,22 +327,22 @@ private fun ConversationPage(
         listState.scrollToItem(conversationEndIndex)
     }
     val hasConversation = state.history.isNotEmpty() || ask != null
-    LaunchedEffect(listState) {
-        // 只在一次"真实滚动结束"后按稳定位置恢复跟随：滚动停止时 canScrollForward 已定，
-        // 不依赖滚动中途的抖动值。首个初始值 false 被 wasScrolling 挡掉，保留进入会话时
-        // followLatest=true（首次 history 加载能滚到最新）。表冠/触摸/fling 统一走这里。
-        var wasScrolling = false
-        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (scrolling) {
-                wasScrolling = true
-            } else if (wasScrolling) {
-                wasScrolling = false
-                followLatest = latestVisible
-            }
-        }
-    }
-    LaunchedEffect(conversationEndIndex, state.history.lastOrNull(), ask, state.foldMode, state.collapseSteps) {
+    // 仅在「跟随开启」时滚到最新。跟随关闭时，history 刷新 / 流式增长都不会触发滚动。
+    // 依赖 conversationEndIndex 而非 history.lastOrNull()：后者是 data class，credits/pending
+    // 字段每次 watcher 刷新都会产生新对象，导致 effect 无谓重启（虽然有关闭判定，但减少抖动）。
+    LaunchedEffect(conversationEndIndex, ask != null, state.foldMode, state.collapseSteps) {
         if (hasConversation && followLatest) scrollToLatest()
+    }
+    // 唯一能「重新打开」跟随的自动场景：用户自己发出新消息（轮次增加）。
+    // 进入会话首帧 history 从空加载也会走这里（totalTurns 0→N），此时本就跟随，无副作用。
+    // 流式输出在同一轮内不增加轮次，不会误开——用户看历史时新分片到达仍保持关闭。
+    var lastTurns by remember { mutableIntStateOf(totalTurns) }
+    LaunchedEffect(totalTurns) {
+        if (totalTurns > lastTurns) {
+            followLatest = true
+            scrollToLatest()
+        }
+        lastTurns = totalTurns
     }
 
     // 逐 item 形变：官方 TransformingLazyColumn 的「近大远小/边缘淡出」由每个 item 自己套
@@ -361,7 +362,7 @@ private fun ConversationPage(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(scrollTracker)
                 .onPreRotaryScrollEvent {
-                    followLatest = false // 表冠开始滚动即暂停跟随，停止后由 snapshotFlow 恢复
+                    followLatest = false // 表冠滚动即关闭跟随，不再自动恢复
                     false // 不消费，交由 TLC 内置 rotaryScrollable 处理
                 },
             verticalArrangement = Arrangement.spacedBy(6.dp),

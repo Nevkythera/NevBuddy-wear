@@ -1,6 +1,7 @@
 package com.Nevkythera.NevBuddyWear.data
 
 import android.content.Context
+import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
 
@@ -125,6 +126,39 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
     var selectedModel: String
         get() = globalPrefs.getString(KEY_MODEL, "").orEmpty()
         set(value) = globalPrefs.edit().putString(KEY_MODEL, value.trim()).apply()
+
+    // ===== 模型级「思考强度 / 上下文窗口」偏好（按模型分别记忆，全局共享一份）=====
+    // 可选项完全来自云端模型能力（supportedEfforts / supportedContextWindows），
+    // 这里只存用户为某个模型选中的值；null / 不存在的键表示「跟随该模型默认」，
+    // 此时不主动下发 set_config_option，交由云端默认生效。
+
+    /** 读取某模型的思考强度选择；null 表示跟随默认。 */
+    fun thoughtLevelFor(modelId: String): String? =
+        readModelConfig(KEY_MODEL_THOUGHT_LEVELS).optString(modelId).takeIf { it.isNotBlank() }
+
+    /** 记住某模型的思考强度；null 或空串表示清除该模型的选择（跟随默认）。 */
+    fun setThoughtLevel(modelId: String, level: String?) {
+        val obj = readModelConfig(KEY_MODEL_THOUGHT_LEVELS)
+        if (level.isNullOrBlank()) obj.remove(modelId) else obj.put(modelId, level)
+        writeModelConfig(KEY_MODEL_THOUGHT_LEVELS, obj)
+    }
+
+    /** 读取某模型的上下文窗口 token 数；null 表示跟随默认。 */
+    fun contextWindowFor(modelId: String): Int? =
+        readModelConfig(KEY_MODEL_CONTEXT_WINDOWS).opt(modelId)?.toString()?.toIntOrNull()
+
+    /** 记住某模型的上下文窗口；null 表示清除（跟随默认）。 */
+    fun setContextWindow(modelId: String, tokens: Int?) {
+        val obj = readModelConfig(KEY_MODEL_CONTEXT_WINDOWS)
+        if (tokens == null || tokens <= 0) obj.remove(modelId) else obj.put(modelId, tokens)
+        writeModelConfig(KEY_MODEL_CONTEXT_WINDOWS, obj)
+    }
+
+    private fun readModelConfig(key: String): JSONObject =
+        runCatching { JSONObject(globalPrefs.getString(key, "{}").orEmpty()) }.getOrDefault(JSONObject())
+
+    private fun writeModelConfig(key: String, obj: JSONObject) =
+        globalPrefs.edit().putString(key, obj.toString()).apply()
 
     /** 账号所属企业 ID；个人账号为 "personal"。用于模型列表接口。 */
     var enterpriseId: String
@@ -347,6 +381,8 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         private const val KEY_NICKNAME = "nickname"
         private const val KEY_USER_AGENT = "user_agent"
         private const val KEY_MODEL = "selected_model"
+        private const val KEY_MODEL_THOUGHT_LEVELS = "model_thought_levels"
+        private const val KEY_MODEL_CONTEXT_WINDOWS = "model_context_windows"
         private const val KEY_ENTERPRISE = "enterprise_id"
         private const val KEY_EXTREME_SAVER = "extreme_saver"
         private const val KEY_THEME_COLOR = "theme_color"

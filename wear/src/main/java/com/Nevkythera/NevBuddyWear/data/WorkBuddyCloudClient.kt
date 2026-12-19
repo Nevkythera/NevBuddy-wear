@@ -618,10 +618,33 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
                 isDefault = o.optBoolean("isDefault"),
                 credits = o.optString("credits").takeIf { it.isNotBlank() && it != "null" },
                 description = o.optString("descriptionZh")
-                    .takeIf { it.isNotBlank() } ?: o.optString("description").takeIf { it.isNotBlank() }
+                    .takeIf { it.isNotBlank() } ?: o.optString("description").takeIf { it.isNotBlank() },
+                supportsReasoning = o.optBoolean("supportsReasoning"),
+                onlyReasoning = o.optBoolean("onlyReasoning"),
+                canDisableThinking = o.optJSONObject("reasoning")
+                    ?.let { if (it.has("canDisableThinking")) it.optBoolean("canDisableThinking") else true }
+                    ?: true,
+                defaultEffort = o.optJSONObject("reasoning")?.optString("defaultEffort")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: o.optJSONObject("reasoning")?.optString("effort")?.takeIf { it.isNotBlank() },
+                supportedEfforts = o.optJSONObject("reasoning")?.optJSONArray("supportedEfforts")
+                    ?.let { arr -> (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } } }
+                    ?: emptyList(),
+                supportedContextWindows = o.optJSONObject("contextWindow")?.optJSONArray("supportedLengths")
+                    ?.let { arr -> (0 until arr.length()).mapNotNull { arr.optIntOrNull(it) } }
+                    ?: emptyList(),
+                defaultContextWindow = o.optJSONObject("contextWindow")?.optIntOrNull("defaultLength"),
+                maxInputTokens = o.optIntOrNull("maxInputTokens")
             )
         }
     }
+
+    /** org.json 的 optInt 缺值返回 0，这里把非正数视为「未提供」。 */
+    private fun JSONObject.optIntOrNull(key: String): Int? =
+        if (has(key)) optInt(key).takeIf { it > 0 } else null
+
+    private fun JSONArray.optIntOrNull(index: Int): Int? =
+        opt(index)?.toString()?.toIntOrNull()?.takeIf { it > 0 }
 
     private fun cliModelIds(data: JSONObject): Set<String> {
         val agents = data.optJSONArray("agents") ?: return emptySet()
@@ -987,6 +1010,24 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             ACP_SET_MODEL,
             JSONObject().put("sessionId", link.session.sessionId).put("modelId", modelId)
         )
+    }
+
+    /**
+     * 设置会话级配置项：思考强度（thought_level）与上下文窗口（context_window）。
+     *
+     * 对齐官方 ACP 扩展 `session/set_config_option`，与 [setModel] 走同一条连接。
+     * value 一律用字符串（官方即 `setSessionConfigOption(sessionId, configId, String(value))`）。
+     * 部分老连接不支持该方法（-32601 / 超时），这里软失败：抛异常由调用方 runCatching 吞掉，
+     * 不阻塞切换模型与发消息，本地偏好仍保留，下次连接建立时会再同步。
+     */
+    fun setConfigOption(session: Session, configId: String, value: String) {
+        val link = linkOf(session.conversationId, session)
+        val params = JSONObject()
+            .put("sessionId", link.session.sessionId)
+            .put("configId", configId)
+            .put("value", value)
+        FlowLogger.i("acp", "set_config_option conv=${session.conversationId} $configId=$value")
+        link.rpc(ACP_SET_CONFIG_OPTION, params)
     }
 
     /** 中断当前执行。 */
@@ -2205,6 +2246,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         private const val ACP_PROMPT = "session/prompt"
         private const val ACP_CANCEL = "session/cancel"
         private const val ACP_SET_MODEL = "session/set_model"
+        private const val ACP_SET_CONFIG_OPTION = "session/set_config_option"
         private const val ACP_LOAD = "session/load"
         private const val ACP_RESUME = "session/resume"
         private const val ACP_RESOLVE_INTERRUPTION = "_codebuddy.ai/resolveInterruption"

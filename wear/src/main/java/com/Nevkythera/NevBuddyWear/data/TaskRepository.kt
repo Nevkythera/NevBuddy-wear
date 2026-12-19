@@ -152,6 +152,12 @@ interface TaskRepository {
 
     fun applyModelNow(id: String) {}
 
+    /**
+     * 把当前模型记忆的「思考强度 / 上下文窗口」即时下发到该会话的活跃连接。
+     * 切换模型时由 applyModelNow 内部一并处理；单独改这两项时由界面显式调用。
+     */
+    fun applyModelConfigNow(id: String) {}
+
     fun markDownloaded(taskId: String, uri: String, localPath: String)
 
     fun markRead(id: String)

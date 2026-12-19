@@ -45,6 +45,12 @@ interface LocalizedStrings {
     val retry: String
     val modelPickerTitle: String
     val modelCloudDefault: String
+    val modelThinkingSection: String
+    val modelContextSection: String
+    val modelThinkingOff: String
+    val modelFollowDefault: String
+    val modelContextTokens: String
+    val modelPickerDone: String
     val artifacts: String
     val artifactsTitle: String
     val artifactsEmpty: String
@@ -281,6 +287,12 @@ private object ZhStrings : LocalizedStrings {
     override val retry = "重试"
     override val modelPickerTitle = "选择模型"
     override val modelCloudDefault = "云端默认"
+    override val modelThinkingSection = "思考强度"
+    override val modelContextSection = "上下文窗口"
+    override val modelThinkingOff = "关闭思考"
+    override val modelFollowDefault = "默认"
+    override val modelContextTokens = "%s tokens"
+    override val modelPickerDone = "完成"
     override val artifacts = "产物文件"
     override val artifactsTitle = "产物中心"
     override val artifactsEmpty = "还没有产物\n完成的任务会在这里出现"
@@ -504,6 +516,12 @@ private object EnStrings : LocalizedStrings {
     override val retry = "Retry"
     override val modelPickerTitle = "Choose model"
     override val modelCloudDefault = "Cloud default"
+    override val modelThinkingSection = "Thinking"
+    override val modelContextSection = "Context window"
+    override val modelThinkingOff = "Thinking off"
+    override val modelFollowDefault = "Default"
+    override val modelContextTokens = "%s tokens"
+    override val modelPickerDone = "Done"
     override val artifacts = "Artifacts"
     override val artifactsTitle = "Artifact center"
     override val artifactsEmpty = "No artifacts yet\nFiles from finished tasks appear here"

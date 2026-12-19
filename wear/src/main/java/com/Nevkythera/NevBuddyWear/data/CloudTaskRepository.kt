@@ -522,6 +522,27 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
         scope.launch { runCatching { applyModel(id, sessionOf(id)) } }
     }
 
+    override fun applyModelConfigNow(id: String) {
+        scope.launch { runCatching { applyModelConfig(id, sessionOf(id)) } }
+    }
+
+    /**
+     * 把当前模型在本机记忆的思考强度 / 上下文窗口下发到会话连接。
+     * 只下发用户显式选过的项（null=跟随云端默认，此时不碰 set_config_option）。
+     * 每项单独 runCatching：老连接不支持某个 configId 时不影响另一项与发消息。
+     */
+    private fun applyModelConfig(id: String, session: WorkBuddyCloudClient.Session) {
+        val model = currentModel()
+        settings.thoughtLevelFor(model)?.let { level ->
+            runCatching { client.setConfigOption(session, "thought_level", level) }
+                .onFailure { FlowLogger.w("acp", "下发 thought_level 失败 conv=$id: ${it.message}") }
+        }
+        settings.contextWindowFor(model)?.let { tokens ->
+            runCatching { client.setConfigOption(session, "context_window", tokens.toString()) }
+                .onFailure { FlowLogger.w("acp", "下发 context_window 失败 conv=$id: ${it.message}") }
+        }
+    }
+
     override fun stop(id: String) {
         pollers.remove(id)?.cancel()
         setStopped(id, true)
@@ -636,20 +657,24 @@ class CloudTaskRepository(private val settings: CloudSettings) : TaskRepository 
     private fun applyModel(id: String, session: WorkBuddyCloudClient.Session) {
         if (!client.hasLink(id)) serverModels.remove(id)
         val model = currentModel()
-        if (serverModels[id] == model) return
-        runCatching { client.setModel(session, model) }
-            .onSuccess {
-                serverModels[id] = model
-                _modelError.value = null
-            }
-            .onFailure { e ->
-                val msg = e.message.orEmpty()
-                _modelError.value = if (msg.contains("service info not found") || msg.contains("400")) {
-                    "云端不支持「$model」，请重新选择模型"
-                } else {
-                    "模型设置失败：" + msg.take(60)
+        // 模型变了才下发 session/set_model；但强度/窗口是会话级配置，每次连接建立后都要同步，
+        // 故放在短路之外——幂等且软失败，重复下发无副作用。
+        if (serverModels[id] != model) {
+            runCatching { client.setModel(session, model) }
+                .onSuccess {
+                    serverModels[id] = model
+                    _modelError.value = null
                 }
-            }
+                .onFailure { e ->
+                    val msg = e.message.orEmpty()
+                    _modelError.value = if (msg.contains("service info not found") || msg.contains("400")) {
+                        "云端不支持「$model」，请重新选择模型"
+                    } else {
+                        "模型设置失败：" + msg.take(60)
+                    }
+                }
+        }
+        applyModelConfig(id, session)
     }
 
     private fun deliver(id: String, call: () -> Unit) {
